@@ -31,13 +31,13 @@ const roundToHundredths = (number) => Math.round(number * 100) / 100;
 
 // `{ [key]: value }` when the value is truthy, else an empty object.
 // Spread into a log line, it leaves an unset field off.
-const fieldIfSet = (key, value) => (value ? { [key]: value } : {});
+const fieldIfSet = (key, fieldValue) => (fieldValue ? { [key]: fieldValue } : {});
 
 // The names of a run's corrupted items, or nothing when it has none.
 // An older run holds its one corrupted item as an object, not a list.
 const corruptedField = (corrupted) => {
   const corruptedItems = corrupted ? [].concat(corrupted) : [];
-  return corruptedItems.length ? { corrupted: corruptedItems.map((item) => item.name) } : {};
+  return corruptedItems.length ? { corrupted: corruptedItems.map((corruptedItem) => corruptedItem.name) } : {};
 };
 
 // A foe's blast, controls and debuffing attacks as the log keeps them.

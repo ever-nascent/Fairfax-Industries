@@ -1,8 +1,11 @@
-// Hero Farming: `/farm jungle roam`. Every 30 minutes the hero goes roaming and comes back with a list of what it picked up:
-// Crates, Tough Crates ("heavy boxes"), Sinner's Sacrifices, and Golden Statues, which can drop a permanent buff from today's buffs
+// Hero Farming: `/farm jungle roam`. Every 30 minutes the hero goes roaming and comes back with a list of
+// what it picked up:
+// Crates, Tough Crates ("heavy boxes"), Sinner's Sacrifices, and Golden Statues, which can drop a permanent
+// buff from today's buffs
 // (buffs.js: they rotate every day). Nothing fights back, so a roam can't fail.
 // placeholders, not final: how many finds (4-7), how common each is, a Sinner's Sacrifice giving 1 buff.
-//   wiki facts used: a Crate gives 23 souls (60% of the time), a Tough Crate 46, a Sinner's Sacrifice 155 (+ buffs), a Golden Statue
+// wiki facts used: a Crate gives 23 souls (60% of the time), a Tough Crate 46, a Sinner's Sacrifice 155 (+
+// buffs), a Golden Statue
 //   drops one buff 50% of the time.
 const path = require('node:path');
 const { ASSETS } = require('../art');
@@ -27,16 +30,17 @@ const MIN_FINDS = 4;
 const MAX_FINDS = 7;
 
 // One roam. `day` is the UTC date ('2026-10-01') that picks today's buffs. Returns
-//   { finds, buffs: [buff keys gained], today: [today's buff keys], souls, bridgeNow: this hour's bridge buff, bridge: it, or null if not found }
+// { finds, buffs: [buff keys gained], today: [today's buff keys], souls, bridgeNow: this hour's bridge buff,
+// bridge: it, or null if not found }
 function roam(day, rng = Math.random, now = Date.now()) {
-  const finds = Object.fromEntries(FINDS.map((f) => [f.key, 0]));
-  const total = FINDS.reduce((s, f) => s + f.weight, 0);
+  const finds = Object.fromEntries(FINDS.map((find) => [find.key, 0]));
+  const total = FINDS.reduce((sum, weighted) => sum + weighted.weight, 0);
   const buffs = [];
   let raw = 0;
   const count = MIN_FINDS + Math.floor(rng() * (MAX_FINDS - MIN_FINDS + 1));
-  for (let i = 0; i < count; i++) {
+  for (let index = 0; index < count; index++) {
     let roll = rng() * total;
-    const find = FINDS.find((f) => (roll -= f.weight) < 0) ?? FINDS[0];
+    const find = FINDS.find((candidate) => (roll -= candidate.weight) < 0) ?? FINDS[0];
     finds[find.key]++;
     if (find.key === 'crate' && rng() < CRATE_DROP) raw += CRATE_SOULS;
     if (find.key === 'toughCrate') raw += TOUGH_CRATE_SOULS;
@@ -44,7 +48,14 @@ function roam(day, rng = Math.random, now = Date.now()) {
     if (find.key === 'statue' && rng() < STATUE_BUFF_CHANCE) buffs.push(rollBuff(day, rng));
   }
   const hour = bridgeNow(now);
-  return { finds, buffs, today: dailyBuffs(day), souls: payout(raw), bridgeNow: hour, bridge: rng() < BRIDGE_CHANCE ? hour : null };
+  return {
+    finds,
+    buffs,
+    today: dailyBuffs(day),
+    souls: payout(raw),
+    bridgeNow: hour,
+    bridge: rng() < BRIDGE_CHANCE ? hour : null,
+  };
 }
 
 module.exports = { COOLDOWN, FINDS, roam };
