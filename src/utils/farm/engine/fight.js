@@ -10,7 +10,7 @@ class Fight {
     this.heroes = heroes;
     this.enemies = enemies;
     this.minions = minions;
-    for (const m of minions) m.team = 'minion';
+    for (const minion of minions) minion.team = 'minion';
     this.rng = rng;
     this.time = time; // a siege's next stage carries on from the last one's clock
     this.queue = []; // [{ t, fn }] delayed effects
@@ -44,13 +44,16 @@ class Fight {
     // the enemies (an encounter) sees it mirrored:
     // it is the hero and the member's heroes are its enemies, so its abilities and items work unchanged. Both
     // share the clock, queue, log and dice.
-    this.views = new Map(heroes.map((h) => [h, this]));
-    const rivals = enemies.filter((e) => e.team === 'hero');
+    this.views = new Map(heroes.map((hero) => [hero, this]));
+    const rivals = enemies.filter((enemyUnit) => enemyUnit.team === 'hero');
     if (ffa) { // a free-for-all: each rival sees everyone else as its enemy, in its own order (who it goes for first)
       for (const rival of rivals) {
         const mirror = Object.create(this);
-        const others = [...heroes, ...rivals.filter((r) => r !== rival)];
-        for (let i = others.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [others[i], others[j]] = [others[j], others[i]]; }
+        const others = [...heroes, ...rivals.filter((otherRival) => otherRival !== rival)];
+        for (let index = others.length - 1; index > 0; index--) {
+          const innerIndex = Math.floor(rng() * (index + 1));
+          [others[index], others[innerIndex]] = [others[innerIndex], others[index]];
+        }
         Object.assign(mirror, { heroes: [rival], enemies: others, casting: null, by: null, bonusSouls: 0 });
         this.views.set(rival, mirror);
       }
@@ -60,25 +63,37 @@ class Fight {
       for (const rival of rivals) this.views.set(rival, mirror);
     }
     let at = 0; // where each enemy stands behind the front one, in metres (a lone enemy rolls nothing)
-    enemies.forEach((e, i) => { e.offset = i ? (at += SPREAD * (0.5 + rng())) : 0; });
+    enemies.forEach((enemyUnit, index) => { enemyUnit.offset = index ? (at += SPREAD * (0.5 + rng())) : 0; });
   }
 
-  asMove(name, fn) { const before = this.enemyMove; this.enemyMove = name; try { return fn(); } finally { this.enemyMove = before; } }
+  asMove(name, action) {
+    const before = this.enemyMove;
+    this.enemyMove = name;
+    try { return action(); } finally { this.enemyMove = before; }
+  }
   // a delayed effect counts for what scheduled it
-  at(delay, fn) { const by = this.by; this.queue.push({ t: this.time + delay, fn: () => this.as(by, fn) }); }
+  at(delay, action) { const by = this.by; this.queue.push({ t: this.time + delay, fn: () => this.as(by, action) }); }
   // Runs `fn` with `by` (an ability or item) as what deals its damage.
-  as(by, fn) {
+  as(by, action) {
     const before = this.by;
     this.by = by;
-    try { return fn(); } finally { this.by = before; }
+    try { return action(); } finally { this.by = before; }
   }
 
   // enemies still standing (and in sight: a rival hero can hide; a summoner behind its summons can't be
   // reached)
-  get foes() { return this.enemies.filter((e) => e.alive && !e.fled && e.targetable && !guarded(e)); }
+  get foes() {
+    return this.enemies.filter((enemyUnit) => enemyUnit.alive
+      && !enemyUnit.fled
+      && enemyUnit.targetable
+      && !guarded(enemyUnit));
+  }
   // The enemies an area of `radius` metres reaches: the front one (the hero is on it) and those standing
   // close enough behind it.
-  near(radius) { const foes = this.foes; return foes.filter((e) => (e.offset ?? 0) - (foes[0].offset ?? 0) <= radius); }
+  near(radius) {
+    const foes = this.foes;
+    return foes.filter((enemyUnit) => (enemyUnit.offset ?? 0) - (foes[0].offset ?? 0) <= radius);
+  }
   // A dash-jump in the last MOVE.dodge seconds dodges this hit, and is used up by it (a hero that can't act
   // isn't dodging anything).
   dashDodge(unit) {
@@ -88,23 +103,31 @@ class Fight {
   }
 
   // How far the hero is from a target: right next to it for a moment after meleeing it, else where it stands.
-  distance(hero, target) { return hero.close === target && hero.closeUntil > this.time ? MELEE.closeDistance : target.stats.distance ?? 15; }
+  distance(hero, target) {
+    return hero.close === target && hero.closeUntil > this.time ? MELEE.closeDistance : target.stats.distance ?? 15;
+  }
 
   // The source's damage multiplier: its own "deals more / less damage", and for an enemy's spirit damage the
   // spirit power taken from it (1% less a point,
   // ); never under the enemy's `outputFloor` together with its slowed attacks (attackRate).
-  output(source, type, opts = {}) {
-    let out = Math.max(0, 1 + (source.stats.damageDealt ?? 0) + source.mod('damageDealt'));
-    if (type === 'spirit' && source.team === 'enemy') out *= Math.max(0, 1 + source.mod('spirit') / 100);
+  output(source, type, options = {}) {
+    let multiplier = Math.max(0, 1 + (source.stats.damageDealt ?? 0) + source.mod('damageDealt'));
+    if (type === 'spirit' && source.team === 'enemy') multiplier *= Math.max(0, 1 + source.mod('spirit') / 100);
     const floor = source.stats.outputFloor;
-    return floor ? Math.max(out, opts.attack ? floor / attackRate(source) : floor) : out;
+    return floor ? Math.max(multiplier, options.attack ? floor / attackRate(source) : floor) : multiplier;
   }
 
   // Runs until `seconds` pass or one side is dead.
   run(seconds) {
     const end = this.time + seconds;
-    while (this.time < end && this.heroes.some((h) => h.alive) && this.enemies.some((e) => e.alive)) this.step();
-    return { time: this.time, won: this.enemies.every((e) => !e.alive), heroesAlive: this.heroes.filter((h) => h.alive).length };
+    while (this.time < end
+      && this.heroes.some((hero) => hero.alive)
+      && this.enemies.some((enemyUnit) => enemyUnit.alive)) this.step();
+    return {
+      time: this.time,
+      won: this.enemies.every((enemyUnit) => !enemyUnit.alive),
+      heroesAlive: this.heroes.filter((hero) => hero.alive).length,
+    };
   }
 }
 // The rest of Fight's methods live in ./fight, grouped by what they do. Adding them here makes them work

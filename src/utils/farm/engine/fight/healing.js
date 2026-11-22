@@ -11,18 +11,18 @@ module.exports = {
   lifesteal(unit, amount, key, extra, label) {
     if (unit.team !== 'hero') return this.heal(unit, amount, 'lifesteal', label);
     const parts = new Map();
-    const add = (name, v) => { if (v > 1e-9) parts.set(name, (parts.get(name) ?? 0) + v); };
+    const add = (name, share) => { if (share > 1e-9) parts.set(name, (parts.get(name) ?? 0) + share); };
     if (key) {
       const sheet = unit.stats[`${key}By`] ?? {};
       let rest = unit.stats[key] ?? 0;
-      for (const [name, v] of Object.entries(sheet)) { add(name, v); rest -= v; }
+      for (const [name, share] of Object.entries(sheet)) { add(name, share); rest -= share; }
       add('Other', rest);
       for (const st of unit.statuses) add(statusName(st), st.mods?.[key]);
     }
     add('Other', extra);
     let total = 0;
-    for (const v of parts.values()) total += v;
-    for (const [name, v] of parts) this.heal(unit, (amount * v) / total, 'lifesteal', label, name);
+    for (const share of parts.values()) total += share;
+    for (const [name, share] of parts) this.heal(unit, (amount * share) / total, 'lifesteal', label, name);
   },
 
   // kind: 'cast' (an ability's or item's heal: Healing Tempo hears it), 'regen' or 'lifesteal'. Heal amp
@@ -37,25 +37,32 @@ module.exports = {
     if (unit.team === 'hero') { amount = Math.min(amount, unit.healPool); unit.healPool -= amount; }
     amount = Math.min(amount, unit.stats.maxHealth - unit.health);
     unit.health += amount;
-    if (amount > 0 && unit.team === 'hero') this.noteHeal(unit, label ?? this.by?.name ?? (kind === 'lifesteal' ? 'Lifesteal' : kind === 'constant' ? 'Health Regen' : 'Other'), amount, kind !== 'constant', sub);
+    if (amount > 0 && unit.team === 'hero') this.noteHeal(
+      unit,
+      label ?? this.by?.name ?? (kind === 'lifesteal' ? 'Lifesteal' : kind === 'constant' ? 'Health Regen' : 'Other'),
+      amount,
+      kind !== 'constant',
+      sub,
+    );
     if (kind === 'cast' && amount > 0) this.emit('heal', { target: unit, amount });
     return amount;
   },
 
-  noteHeal(unit, what, amount, timed, sub = null) {
+  noteHeal(unit, sourceName, amount, timed, sub = null) {
     if (!this.healed.has(unit)) this.healed.set(unit, new Map());
     const mine = this.healed.get(unit);
-    mine.set(what, (mine.get(what) || 0) + amount);
+    mine.set(sourceName, (mine.get(sourceName) || 0) + amount);
     if (sub) {
       if (!this.healedBy.has(unit)) this.healedBy.set(unit, new Map());
-      const parts = this.healedBy.get(unit).get(what) ?? this.healedBy.get(unit).set(what, new Map()).get(what);
+      const parts = this.healedBy.get(unit).get(sourceName)
+        ?? this.healedBy.get(unit).set(sourceName, new Map()).get(sourceName);
       parts.set(sub, (parts.get(sub) || 0) + amount);
     }
     if (!timed) return;
-    const t = Math.floor(this.time);
-    const last = this.healLog.findLast((h) => h.unit === unit && h.what === what);
-    if (last?.t === t) last.amount += amount;
-    else this.healLog.push({ t, unit, what, amount });
+    const second = Math.floor(this.time);
+    const last = this.healLog.findLast((logEntry) => logEntry.unit === unit && logEntry.what === sourceName);
+    if (last?.t === second) last.amount += amount;
+    else this.healLog.push({ t: second, unit, what: sourceName, amount });
   },
 
   // A heal over time (Healing Nova, Healing Rite...): counts as one cast heal when it starts.

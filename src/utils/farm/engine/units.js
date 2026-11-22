@@ -70,7 +70,8 @@ const HEADSHOT_BONUS = 0.65;
 // Was this bullet hit a headshot? A gun shot rolls once (fireWeapon sets opts.headshot), so the bonus, the
 // headshot items and abilities agree; any
 // other bullet (an ability's) rolls here. A ricochet can't headshot (the wiki).
-const isHeadshot = (fight, unit, p) => !p?.opts?.ricochet && (p?.opts?.headshot ?? fight.rng() < headshotChance(unit));
+const isHeadshot = (fight, unit, shot) =>
+  !shot?.opts?.ricochet && (shot?.opts?.headshot ?? fight.rng() < headshotChance(unit));
 // Misses ("Single bullet guns never missing is a big problem, same with Melees"; the numbers left to me: "a
 // good mix of balance and
 // challenge"): a single bullet or a melee misses MISS.npc of the time against an NPC (big, slow targets) and
@@ -78,9 +79,17 @@ const isHeadshot = (fight, unit, p) => !p?.opts?.ricochet && (p?.opts?.headshot 
 // at the base Precision; each point above it takes a percentage point off. A shotgun's pellets against an NPC
 // have their own spread instead.
 const MISS = { npc: 0.1, hero: DUEL.miss };
-const missChance = (unit, target) => clamp((target.team === 'hero' ? MISS.hero : MISS.npc) - (unit.stat('precision') - PRECISION.base) / 100, 0, 1);
-const pelletChance = (distance, precision = PRECISION.base) => clamp(1 - (1 - PELLETS.far) * clamp((distance - PELLETS.full) / (PELLETS.at - PELLETS.full), 0, 1) + (precision - PRECISION.base) / 100, 0, 1);
-const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+const missChance = (unit, target) =>
+  clamp((target.team === 'hero' ? MISS.hero : MISS.npc) - (unit.stat('precision') - PRECISION.base) / 100, 0, 1);
+const pelletChance = (distance, precision = PRECISION.base) =>
+  clamp(
+    1
+      - (1 - PELLETS.far) * clamp((distance - PELLETS.full) / (PELLETS.at - PELLETS.full), 0, 1)
+      + (precision - PRECISION.base) / 100,
+    0,
+    1,
+  );
+const clamp = (amount, lo, hi) => Math.max(lo, Math.min(hi, amount));
 const CC_TAGS = ['sleep', 'curse', 'stun', 'disarm', 'silence', 'immobilize'];
 const STOPS = ['sleep', 'curse', 'stun']; // what interrupts a lasting ultimate
 // sleep and curse are separate: both stop actions, but only sleep wakes on damage and curse cannot be
@@ -93,7 +102,19 @@ const DEBUFF_CAP = 0.5;
 // damage type it took most, more parry chance, or more damage dealt (each up to its cap)
 const ADAPT = { every: 3, step: 0.05, resist: 0.4, parry: 0.3, damage: 0.3 };
 // heard only by the hero they are about
-const OWN_EVENTS =new Set(['dash', 'slide', 'reloadStart', 'reloadEnd', 'cast', 'melee', 'unstealth', 'heal', 'cc', 'ccLanded', 'blast']);
+const OWN_EVENTS =new Set([
+  'dash',
+  'slide',
+  'reloadStart',
+  'reloadEnd',
+  'cast',
+  'melee',
+  'unstealth',
+  'heal',
+  'cc',
+  'ccLanded',
+  'blast',
+]);
 const HELPLESS =['stun', 'sleep', 'immobilize']; // an enemy that can't hit back: worth walking up to and meleeing
 // Ability Range: the enemies of a group stand one behind the other, SPREAD metres apart on average (each gap
 // is rolled, half to one and a
@@ -115,7 +136,13 @@ const slowed = (unit) => clamp(unit.mod('slow') * (1 - clamp(unit.stat('slowResi
 // damage" and spirit power taken together leave it at least that share, like DEBUFF_CAP the other way round.
 // The farm's enemies have none.
 const attackRate = (unit) => Math.max(1 - slowed(unit), unit.stats.outputFloor ?? 0);
-const dodgeChance = (unit, foe) => clamp(clamp((unit.stat('moveSpeed') * (1 - slowed(unit)) - DODGE.from) * DODGE.per, 0, DODGE.max) + (foe ? foe.mod('slow') : 0), 0, 0.9);
+const dodgeChance = (unit, foe) =>
+  clamp(
+    clamp((unit.stat('moveSpeed') * (1 - slowed(unit)) - DODGE.from) * DODGE.per, 0, DODGE.max)
+      + (foe ? foe.mod('slow') : 0),
+    0,
+    0.9,
+  );
 class Unit {
   /** @param stats a heroStats() sheet, or for enemies { maxHealth, dps, bulletResist, spiritResist, distance } */
   constructor({ name, team, stats, abilities = [] }) {
@@ -142,7 +169,7 @@ class Unit {
   }
 
   get alive() { return this.health > 0; }
-  mod(stat) { return this.statuses.reduce((sum, s) => sum + (s.mods?.[stat] || 0), 0); }
+  mod(stat) { return this.statuses.reduce((sum, total) => sum + (total.mods?.[stat] || 0), 0); }
   // A resist (bullet / spirit / melee) right now: temporary resists multiply with `base` like items do, and
   // shreds (negative mods) multiply among
   // themselves, then that total comes off the resist (the wiki: 50% resist under a 30% shred is 20%, below
@@ -150,9 +177,9 @@ class Unit {
   resistNow(key, base = this.stats[key] ?? 0) {
     let resist = base;
     let kept = 1;
-    for (const s of this.statuses) {
-      const v = s.mods?.[key] || 0;
-      if (v > 0) resist = stackResist(resist, v); else if (v < 0) kept *= 1 + v;
+    for (const status of this.statuses) {
+      const bonus = status.mods?.[key] || 0;
+      if (bonus > 0) resist = stackResist(resist, bonus); else if (bonus < 0) kept *= 1 + bonus;
     }
     return resist - (1 - kept);
   }
@@ -160,10 +187,12 @@ class Unit {
   // (the wiki: fire rate increases are additive).
   fireRateNow() { return this.stats.fireRate * (1 + this.mod('fireRate') / (1 + (this.stats.fireBonus ?? 0))); }
   stat(key) { return (this.stats[key] ?? 0) + this.mod(key); } // a sheet stat plus what statuses add right now
-  has(tag) { return this.statuses.some((s) => s.tags?.includes(tag)); }
-  get cantAct() { return CANT_ACT.some((t) => this.has(t)); }
+  has(tag) { return this.statuses.some((status) => status.tags?.includes(tag)); }
+  get cantAct() { return CANT_ACT.some((tag) => this.has(tag)); }
   // Enemies can't see a hero who is invisible and hasn't been revealed, flying off, or in a void.
-  get targetable() { return !this.has('void') && !this.has('untargetable') && !(this.has('invisible') && !this.has('revealed')); }
+  get targetable() {
+    return !this.has('void') && !this.has('untargetable') && !(this.has('invisible') && !this.has('revealed'));
+  }
   // ability range: x the radius of area abilities and items
   get range() { return (this.stats.rangeMult ?? 1) + this.mod('rangeMult'); }
   // Max health that can change mid-fight (Siphon Bullets, Cultist Sacrifice, Unstable Concoction): health
@@ -197,11 +226,49 @@ const ECHO = { name: 'Spectral Assistant' }; // what the Assistant's shots count
 // stats by play.js.
 // What put a status on: the item (ids are "<item>:<what>" or "item:<item>"), else the ability that cast it,
 // else its id.
-const guarded = (e) => !!e.summons?.some((u) => u.alive); // a summoner can't be hurt while one of its summons stands
-const statusName = (st) => (st.id.startsWith('item:') ? st.id.slice(5) : st.id.includes(':') ? st.id.split(':')[0] : st.from?.name ?? st.id);
+// a summoner can't be hurt while one of its summons stands
+const guarded = (enemyUnit) => !!enemyUnit.summons?.some((summon) => summon.alive);
+const statusName = (st) => (st.id.startsWith('item:')
+  ? st.id.slice(5)
+  : st.id.includes(':') ? st.id.split(':')[0] : st.from?.name ?? st.id);
 const capital = (text) => text[0].toUpperCase() + text.slice(1);
-const enemy = (name, { maxHealth = 1000, dps = 20, bulletResist = 0, spiritResist = 0, distance = 15, healthRegen = 0, dpsMaxHealthPct = 0, damageType = 'bullet', meleeRange = 0, slam = null, blast = null, controls = [], debuffs = [], souls = 0 } = {}) =>
-  new Unit({ name, team: 'enemy', stats: { maxHealth, dps, dpsMaxHealthPct, damageType, meleeRange, slam, blast: blast && { ...blast }, controls: controls.map((c) => ({ ...c, tags: [...c.tags] })), debuffs: debuffs.map((d) => ({ ...d })), bulletResist, spiritResist, distance, healthRegen, lifesteal: 0, souls } });
+const enemy = (name, {
+  maxHealth = 1000,
+  dps = 20,
+  bulletResist = 0,
+  spiritResist = 0,
+  distance = 15,
+  healthRegen = 0,
+  dpsMaxHealthPct = 0,
+  damageType = 'bullet',
+  meleeRange = 0,
+  slam = null,
+  blast = null,
+  controls = [],
+  debuffs = [],
+  souls = 0,
+} = {}) =>
+  new Unit({
+    name,
+    team: 'enemy',
+    stats: {
+      maxHealth,
+      dps,
+      dpsMaxHealthPct,
+      damageType,
+      meleeRange,
+      slam,
+      blast: blast && { ...blast },
+      controls: controls.map((control) => ({ ...control, tags: [...control.tags] })),
+      debuffs: debuffs.map((debuff) => ({ ...debuff })),
+      bulletResist,
+      spiritResist,
+      distance,
+      healthRegen,
+      lifesteal: 0,
+      souls,
+    },
+  });
 
 module.exports = {
   DT, REJUV_DELAY, HEAL_RATE, HEAL_POOL, LIFESTEAL_VS_NPC, BULLET_LIFESTEAL_VS_NPC, SPIRIT_LIFESTEAL_VS_NPC,

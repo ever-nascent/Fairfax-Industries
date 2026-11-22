@@ -5,52 +5,105 @@
 // An NPC's comes from `taken`, a rival hero's (a duel, a /farm descend rival) from its own `breakdown`. Two
 // of a kind in one fight are numbered like the fight screen.
 function enemyDamage(fights) {
-  const out = [];
-  for (const f of fights) {
-    f.enemies.forEach((e, i) => {
-      const moves = f.taken.get(e) ?? (e.team === 'hero' ? f.breakdown.get(e) : null);
+  const rows = [];
+  for (const fight of fights) {
+    fight.enemies.forEach((enemyUnit, index) => {
+      const moves = fight.taken.get(enemyUnit) ?? (enemyUnit.team === 'hero' ? fight.breakdown.get(enemyUnit) : null);
       if (!moves) return;
-      const twin = f.enemies.filter((x) => x.name === e.name).length > 1;
-      const by = [...moves].map(([name, dealt]) => ({ name, dealt: Math.round(dealt) })).filter((m) => m.dealt > 0).sort((a, b) => b.dealt - a.dealt);
-      if (by.length) out.push({ name: twin ? `${e.name} ${i + 1}` : e.name, dealt: by.reduce((s, m) => s + m.dealt, 0), by });
+      const twin = fight.enemies.filter((other) => other.name === enemyUnit.name).length > 1;
+      const by = [...moves]
+        .map(([name, dealt]) => ({ name, dealt: Math.round(dealt) }))
+        .filter((move) => move.dealt > 0)
+        .sort((left, right) => right.dealt - left.dealt);
+      if (by.length) rows.push({
+        name: twin ? `${enemyUnit.name} ${index + 1}` : enemyUnit.name,
+        dealt: by.reduce((total, move) => total + move.dealt, 0),
+        by,
+      });
     });
-    for (const h of f.heroes) { // what the hero's own abilities cost it (Victor's Aura of Suffering)
-      const by = [...f.self.get(h) ?? []].map(([name, dealt]) => ({ name, dealt: Math.round(dealt) })).filter((m) => m.dealt > 0).sort((a, b) => b.dealt - a.dealt);
-      if (by.length) out.push({ name: `${h.name} (Self)`, self: true, dealt: by.reduce((s, m) => s + m.dealt, 0), by });
+    for (const hero of fight.heroes) { // what the hero's own abilities cost it (Victor's Aura of Suffering)
+      const by = [...fight.self.get(hero) ?? []]
+        .map(([name, dealt]) => ({ name, dealt: Math.round(dealt) }))
+        .filter((move) => move.dealt > 0)
+        .sort((left, right) => right.dealt - left.dealt);
+      if (by.length) rows.push({
+        name: `${hero.name} (Self)`,
+        self: true,
+        dealt: by.reduce((total, move) => total + move.dealt, 0),
+        by,
+      });
     }
   }
-  return out.sort((a, b) => b.dealt - a.dealt);
+  return rows.sort((left, right) => right.dealt - left.dealt);
 }
 // What healed a hero over one or more fights (the breakdown's Healing): { total, by: [{ name, healed, times:
 // [[second, amount]] }] }, most first.
 function healBreakdown(hero, fights) {
   const by = new Map();
-  for (const f of fights) {
-    for (const [what, n] of f.healed.get(hero) ?? []) by.set(what, { name: what, healed: (by.get(what)?.healed ?? 0) + n, times: by.get(what)?.times ?? [], parts: by.get(what)?.parts ?? new Map() });
-    for (const [what, parts] of f.healedBy.get(hero) ?? []) for (const [sub, n] of parts) by.get(what).parts.set(sub, (by.get(what).parts.get(sub) || 0) + n);
-    for (const h of f.healLog) if (h.unit === hero && by.has(h.what)) by.get(h.what).times.push([h.t, Math.round(h.amount)]);
+  for (const fight of fights) {
+    for (const [moveName, amount] of fight.healed.get(hero) ?? []) by.set(
+      moveName,
+      {
+        name: moveName,
+        healed: (by.get(moveName)?.healed ?? 0) + amount,
+        times: by.get(moveName)?.times ?? [],
+        parts: by.get(moveName)?.parts ?? new Map(),
+      },
+    );
+    for (const [
+      moveName,
+      parts,
+    ] of fight.healedBy.get(hero) ?? []) for (const [sub, amount] of parts) by.get(moveName).parts.set(
+      sub,
+      (by.get(moveName).parts.get(sub) || 0) + amount,
+    );
+    for (const healEntry of fight.healLog) if (healEntry.unit === hero
+      && by.has(healEntry.what)) by.get(healEntry.what).times.push([healEntry.t, Math.round(healEntry.amount)]);
   }
-  const list = [...by.values()].map((x) => ({ ...x, healed: Math.round(x.healed), times: x.times.filter(([, n]) => n > 0), parts: [...x.parts].map(([name, n]) => ({ name, healed: Math.round(n) })).filter((p) => p.healed > 0).sort((a, b) => b.healed - a.healed) })).filter((x) => x.healed > 0).sort((a, b) => b.healed - a.healed);
-  return { total: list.reduce((s, x) => s + x.healed, 0), by: list };
+  const healRows = [...by.values()]
+    .map((row) => ({
+      ...row,
+      healed: Math.round(row.healed),
+      times: row.times.filter(([, amount]) => amount > 0),
+      parts: [...row.parts]
+        .map(([name, amount]) => ({ name, healed: Math.round(amount) }))
+        .filter((part) => part.healed > 0)
+        .sort((left, right) => right.healed - left.healed),
+    }))
+    .filter((row) => row.healed > 0)
+    .sort((left, right) => right.healed - left.healed);
+  return { total: healRows.reduce((total, row) => total + row.healed, 0), by: healRows };
 }
 // A hero's damage over one or more fights, by what dealt it (the Damage Breakdown button): [{ name, kind:
 // 'weapon' | 'ability' | 'item', dealt }], most first.
 function damageBreakdown(hero, fights) {
   const total = new Map();
   const made = new Map();
-  for (const f of fights) {
-    for (const [what, n] of f.breakdown.get(hero) ?? []) total.set(what, (total.get(what) || 0) + n);
-    for (const [what, parts] of f.madeOf?.get(hero) ?? []) {
-      if (!made.has(what)) made.set(what, new Map());
-      for (const [name, n] of parts) made.get(what).set(name, (made.get(what).get(name) || 0) + n);
+  for (const fight of fights) {
+    for (const [moveName, amount] of fight.breakdown.get(hero) ?? []) total.set(
+      moveName,
+      (total.get(moveName) || 0) + amount,
+    );
+    for (const [moveName, parts] of fight.madeOf?.get(hero) ?? []) {
+      if (!made.has(moveName)) made.set(moveName, new Map());
+      for (const [name, amount] of parts) made.get(moveName).set(name, (made.get(moveName).get(name) || 0) + amount);
     }
   }
-  const partsOf = (what) => [...(made.get(what) ?? [])].map(([name, n]) => ({ name, dealt: Math.round(n) })).filter((p) => p.dealt > 0).sort((a, b) => (a.name === 'Base') - (b.name === 'Base') || b.dealt - a.dealt);
-  const items = new Set(hero.items.map((it) => it.name));
+  const partsOf = (moveName) =>
+    [...(made.get(moveName) ?? [])]
+      .map(([name, amount]) => ({ name, dealt: Math.round(amount) }))
+      .filter((part) => part.dealt > 0)
+      .sort((left, right) => (left.name === 'Base') - (right.name === 'Base') || right.dealt - left.dealt);
+  const items = new Set(hero.items.map((heldItem) => heldItem.name));
   // anything else is an ability, also one the hero no longer has (Silver's after the wolf)
   const weapon = new Set(['Gun', 'Heavy Melee', 'Other']);
-  return [...total].map(([name, dealt]) => ({ name, kind: items.has(name) ? 'item' : weapon.has(name) ? 'weapon' : 'ability', dealt: Math.round(dealt), parts: partsOf(name) }))
-    .filter((d) => d.dealt > 0).sort((a, b) => b.dealt - a.dealt);
+  return [...total].map(([name, dealt]) => ({
+    name,
+    kind: items.has(name) ? 'item' : weapon.has(name) ? 'weapon' : 'ability',
+    dealt: Math.round(dealt),
+    parts: partsOf(name),
+  }))
+    .filter((row) => row.dealt > 0).sort((left, right) => right.dealt - left.dealt);
 }
 
 module.exports = { enemyDamage, healBreakdown, damageBreakdown };
