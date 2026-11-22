@@ -1,0 +1,64 @@
+- '**4.5** out of **5** (**2** ratings)'
+- 'Green (4.75×)'
+- 'Kicked by <@mod> `usermod` (`mod`) (no reason given)'
+- 'Member Roles Updated (Self-Picked)'
+- 'Moved to hero souls'
+- 'Need help? Press **Open A Ticket** to speak with a Staff member.'
+- 'Pick a role'
+- 'Pick the hero'
+- 'Waiting For Staff'
+- 'You are already on a team in this tournament.'
+- /farm descend stats: records and counters, within Discord limits
+- /souls (Oct 11, replaces /wallet): balance and hero are for everyone and private; the staff subcommands still need Manage Server
+- /tournament verifications: who waits for a review, who is under investigation, who has not verified; approved players are left out
+- Guess the Door: before a pick the bet comes back; after the Doorman opens a room it is a Stay
+- Sinclair's Audience Participation copies every hero's ultimate
+- Solomon: each ability does its job
+- a Dropdown menu: 25 roles to a dropdown, optional emojis, keyed by role, up to 125
+- a camp screen: the triangle is the author icon, a Haunt is in the corner, Title Case text, and Send fights the Haunt shown
+- a farm hero's own souls (Oct 11) are tagged with the hero; /souls balance's list leaves them out
+- a game: pick once, only the owner plays, a win pays the odds
+- a kick with no reason shows it in red and goes into the member history
+- a page with sections lists every subcommand in exactly one, and the dropdown switches How To Use
+- a panel with its own support role overrides the server list
+- a ticket's first message shows who claimed it; thread tickets have no claiming
+- big finds boost the remaining floor fights, then expire after its boss
+- commands go to every server, as server-only commands; the Fairfax-only ones go to Fairfax alone
+- dropdown rounds: the pick answers, the wrong pick is named, the blurred art comes back sharp
+- every command has a help page, and every page names a real command
+- hero card: receipt on a buy, an explanation when they cannot afford it, and when they own it already
+- hero list matches setup.py and the hero icons
+- hero questions are dropdowns of 4
+- in Discord: Sign Up makes the role and channels, an invite is answered, the team is disbanded
+- item shop: the /farm base dropdown opens it, every tab fits the limits, buying and selling redraw their tab
+- lane screens: the dropdown lists every lane, a Walker shows its lane, health and why it is locked, and Send carries the lane
+- lifesteal is shared out by the item behind it: Leech and Vampiric Burst show under Bullet / Spirit Lifesteal
+- little finds add one permanent stack and appear on the result and Build screens
+- matches: a time, the ping with Check In, the no-show flag, a reported result confirmed and disputed, an organizer result
+- stats: averages, claim counts, own numbers
+- the Color Role page draws, and an off section sends people to the first screen
+- the bot's own work isn't logged, but roles members pick from its menus are, marked self-picked
+- the bracket: needs closed sign-ups and 2 ready teams; unready teams are left out; the three seedings
+- the buttons: begin, fight, pick, build, back, abandon; only the runner may press them
+- typed rounds: capitals, spaces and punctuation are forgiven, spelling is not; only the player opens the pop-up
+- upgrade questions: the dropdown has one right upgrade, never the item itself or its other upgrades
+✖ auditLog
+✖ breakdown
+✖ descent
+✖ descentBuffs
+✖ descentEvents
+✖ farm
+✖ farmcmd
+✖ help
+✖ publicServers
+✖ reactionRoles
+✖ rem
+✖ shop
+✖ shopbuy
+✖ shopconfig
+✖ soulsLedger
+✖ tickets
+✖ timeouts
+✖ tournament
+✖ tournamentPlay
+✖ trivia
