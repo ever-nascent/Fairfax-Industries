@@ -93,12 +93,12 @@ class Item {
       : this.infos.find((candidate) => candidate.Type !== 'Active' && candidate.Cooldown);
     // a charge-up item's timer is its charge-up (Mercurial Magnum 14 s; its data's AbilityCooldown says 15)
     const base = foundCard?.Cooldown
-      ?? this.infos.find((index) => index.Cooldown)?.Cooldown
-      ?? this.infos.find((index) => index.ChargeUp)?.ChargeUp
+      ?? this.infos.find((infoCard) => infoCard.Cooldown)?.Cooldown
+      ?? this.infos.find((infoCard) => infoCard.ChargeUp)?.ChargeUp
       ?? this.value('AbilityCooldown');
     // not a charge-up item (the wiki); cdScale: Paradox's Time Capsule
     return (this.cdScale ?? 1)
-      * (this.infos.some((index) => index.ChargeUp)
+      * (this.infos.some((infoCard) => infoCard.ChargeUp)
         ? base
         : base * Math.max(MIN_COOLDOWN, 1 - this.unit.stat('itemCdr')));
   }

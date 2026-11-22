@@ -25,21 +25,28 @@ const { ITEM_STAT_TEXT, brokerLine, itemStats } = require('./screens');
 // Hero to the hero screen.
 const SHOP_TABS = { weapon: 'Weapon', vitality: 'Vitality', spirit: 'Spirit', broker: 'Broker', sell: 'Sell' };
 const buyText = (name, owned) => {
-  const c = itemByName(name);
-  const { price, used } = priceFor(c, owned);
+  const card = itemByName(name);
+  const { price, used } = priceFor(card, owned);
   const holder = heldIn(name, owned);
   const kind = SLOTS.find((slot) => POOL[slot].includes(name));
-  return titleCase(`${owned[kind].includes(name) ? 'Owned  -  ' : holder ? `In ${holder}  -  ` : used.length ? `Upgrade from ${used.join(' + ')}  -  ` : ''}${fmt(price)} souls  -  ${itemSummary(c)}`).slice(0, 100);
+  return titleCase(`${owned[kind].includes(name) ? 'Owned  -  ' : holder ? `In ${holder}  -  ` : used.length ? `Upgrade from ${used.join(' + ')}  -  ` : ''}${fmt(price)} souls  -  ${itemSummary(card)}`).slice(0, 100);
 };
 // The wiki's item text is HTML plus game tokens: highlights become bold, the grey small print an italic
 // paragraph, icon / key tokens go.
 const itemText = (raw = '') => {
   const text = String(raw)
     .replace(/\{g:citadel_binding:'(\w+)'\}/g, '$1')
-    .replace(/\{g:citadel_inline_attribute:'(\w+)'\}/g, (_, k) => (k === 'SpiritIcon' ? 'Spirit ' : k === 'SpiritDPS' ? 'Spirit Damage per Second' : k.replace(/^Bonus/, '').replace(/Tech/g, 'Spirit').replace(/([a-z])([A-Z])/g, '$1 $2')))
-    .replace(/<span class="diminish">([\s\S]*?)<\/span>(?=\s*$|<)/g, (_, t) => `\n\n${t.replace(/<br\s*\/?>/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => `*${l.replace(/<[^>]+>/g, '')}*`).join('\n')}`)
+    .replace(/\{g:citadel_inline_attribute:'(\w+)'\}/g, (_, attribute) => (attribute === 'SpiritIcon'
+      ? 'Spirit '
+      : attribute === 'SpiritDPS'
+        ? 'Spirit Damage per Second'
+        : attribute.replace(/^Bonus/, '').replace(/Tech/g, 'Spirit').replace(/([a-z])([A-Z])/g, '$1 $2')))
+    .replace(/<span class="diminish">([\s\S]*?)<\/span>(?=\s*$|<)/g, (_, markup) => `\n\n${markup.replace(/<br\s*\/?>/g, '\n').split('\n').map((line) => line.trim()).filter(Boolean).map((line) => `*${line.replace(/<[^>]+>/g, '')}*`).join('\n')}`)
     // an icon inside left "** move speed**"
-    .replace(/<span class="highlight">([\s\S]*?)<\/span>/g, (_, t) => { t = t.replace(/<[^>]+>/g, '').trim(); return t ? `**${t}**` : ''; })
+    .replace(/<span class="highlight">([\s\S]*?)<\/span>/g, (_, markup) => {
+      markup = markup.replace(/<[^>]+>/g, '').trim();
+      return markup ? `**${markup}**` : '';
+    })
     .replace(/(\d)mm\b/g, '$1m') // the game's "32mm range" (a number with its unit, then "m" again)
     .replace(/<br\s*\/?>/g, '\n')
     .replace(/<[^>]+>/g, '')
@@ -73,12 +80,14 @@ function itemLines(card) {
   const parts = tooltips.sections(card);
   if (!parts.length) return [itemText(card.Description), itemStats(card)].filter(Boolean);
   // not in the game's tooltip
-  const ours = innateStats(card).filter(([k]) => k === 'Precision' || k === 'HeadshotPrecision').map(([k, v]) => `+${v} ${ITEM_STAT_TEXT[k][0]}`);
-  const always = [...parts.filter((s) => s.type === 'innate').flatMap((s) => s.stats), ...ours];
+  const ours = innateStats(card)
+    .filter(([statKey]) => statKey === 'Precision' || statKey === 'HeadshotPrecision')
+    .map(([statKey, statValue]) => `+${statValue} ${ITEM_STAT_TEXT[statKey][0]}`);
+  const always = [...parts.filter((part) => part.type === 'innate').flatMap((part) => part.stats), ...ours];
   const lines = always.length ? [always.join(', ')] : [];
-  for (const s of parts.filter((p) => p.type !== 'innate')) {
-    const text = anyEnemy(itemText(s.text).replace(/\s*\n+\s*/g, ' '));
-    lines.push(`**${s.type === 'active' ? 'Active' : 'Passive'}:** ${[text, s.stats.length && `(${s.stats.join(', ')})`].filter(Boolean).join(' ')}`);
+  for (const part of parts.filter((candidate) => candidate.type !== 'innate')) {
+    const text = anyEnemy(itemText(part.text).replace(/\s*\n+\s*/g, ' '));
+    lines.push(`**${part.type === 'active' ? 'Active' : 'Passive'}:** ${[text, part.stats.length && `(${part.stats.join(', ')})`].filter(Boolean).join(' ')}`);
   }
   if (ITEM_NOTES[card.Name]) lines.push(`*${ITEM_NOTES[card.Name]}*`);
   return lines;
@@ -86,7 +95,9 @@ function itemLines(card) {
 // The short version for a dropdown: the always-on numbers, else the first part's numbers, else its text.
 const itemSummary = (card) => {
   const parts = tooltips.sections(card);
-  return parts.map((s) => s.stats.join(', ')).find(Boolean) || itemStats(card) || itemText(parts[0]?.text ?? card.Description).replace(/\*+/g, '');
+  return parts.map((part) => part.stats.join(', ')).find(Boolean)
+    || itemStats(card)
+    || itemText(parts[0]?.text ?? card.Description).replace(/\*+/g, '');
 };
 // `picked` is the item chosen in the dropdown: its card is framed, its page (description, stats, price, souls
 // left) is in the embed, and Buy confirms.
@@ -98,10 +109,19 @@ async function shopView(member, record, tab = 'weapon', now = Date.now(), tier =
   tier = [1, 2, 3, 4].includes(Number(tier)) ? Number(tier) : 1;
   const owned = itemsOf(record.items);
   const held = SLOTS.flatMap((slot) => owned[slot]);
-  const e = embed().setTitle(`Item Shop  -  ${SHOP_TABS[tab]}${SLOTS.includes(tab) ? `  -  ${fmt(TIER_PRICE[tier])}` : ''}`).setImage('attachment://shop.jpg').setThumbnail('attachment://thumb.png')
-    .addFields({ name: `${record.hero}'s Souls`, value: fmt(balance), inline: true }, { name: 'Items', value: `${countItems(owned)} / ${MAX_ITEMS}`, inline: true });
+  const shopEmbed = embed()
+    .setTitle(`Item Shop  -  ${SHOP_TABS[tab]}${SLOTS.includes(tab) ? `  -  ${fmt(TIER_PRICE[tier])}` : ''}`)
+    .setImage('attachment://shop.jpg')
+    .setThumbnail('attachment://thumb.png')
+    .addFields({ name: `${record.hero}'s Souls`, value: fmt(balance), inline: true }, {
+      name: 'Items',
+      value: `${countItems(owned)} / ${MAX_ITEMS}`,
+      inline: true,
+    });
   // the price picked stays when the tab changes
-  const components = [row(...Object.entries(SHOP_TABS).map(([key, label]) => new ButtonBuilder().setCustomId(`${SHOPTAB_ID}:${member.id}:${key}:${tier}`).setLabel(label)
+  const components = [row(...Object.entries(SHOP_TABS).map(([key, label]) => new ButtonBuilder()
+    .setCustomId(`${SHOPTAB_ID}:${member.id}:${key}:${tier}`)
+    .setLabel(label)
     .setStyle(key === tab ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(key === tab)))];
   let pic;
   let buy = null;
@@ -111,78 +131,166 @@ async function shopView(member, record, tab = 'weapon', now = Date.now(), tier =
       const mine = held.includes(name);
       const holder = !mine && heldIn(name, owned);
       const { price, used } = priceFor(itemByName(name), owned);
-      return { owned: mine, corrupted: record.corrupted?.name === name, inside: !!holder, upgrade: !mine && !holder && used.length > 0, poor: !mine && !holder && (price > balance || !canBuy(record.hero, name)), picked: name === picked };
+      return {
+        owned: mine,
+        corrupted: record.corrupted?.name === name,
+        inside: !!holder,
+        upgrade: !mine && !holder && used.length > 0,
+        poor: !mine && !holder && (price > balance || !canBuy(record.hero, name)),
+        picked: name === picked,
+      };
     };
     pic = await shopTab({ kind: tab, tier, names: POOL[tab], state });
     // ':price' keeps these apart from the tab button with the same tab and tier (Discord refuses duplicate ids)
-    components.push(row(...[1, 2, 3, 4].map((t) => new ButtonBuilder().setCustomId(`${SHOPTAB_ID}:${member.id}:${tab}:${t}:price`).setLabel(fmt(TIER_PRICE[t]))
-      .setStyle(t === tier ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(t === tier))));
-    const names = POOL[tab].filter((n) => itemByName(n).Tier === tier && canBuy(record.hero, n));
-    components.push(row(new StringSelectMenuBuilder().setCustomId(`${ITEM_ID}:${member.id}:${tab}:${tier}`).setPlaceholder(titleCase(`Buy a ${fmt(TIER_PRICE[tier])} souls item`))
-      .addOptions(names.map((name) => ({ label: name, value: name, default: name === picked, description: buyText(name, owned) })))));
+    components.push(row(...[1, 2, 3, 4].map((tierNumber) => new ButtonBuilder()
+      .setCustomId(`${SHOPTAB_ID}:${member.id}:${tab}:${tierNumber}:price`)
+      .setLabel(fmt(TIER_PRICE[tierNumber]))
+      .setStyle(tierNumber === tier ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(tierNumber === tier))));
+    const names = POOL[tab].filter((itemName) => itemByName(itemName).Tier === tier && canBuy(record.hero, itemName));
+    components.push(row(new StringSelectMenuBuilder()
+      .setCustomId(`${ITEM_ID}:${member.id}:${tab}:${tier}`)
+      .setPlaceholder(titleCase(`Buy a ${fmt(TIER_PRICE[tier])} souls item`))
+      .addOptions(names.map((name) => ({
+        label: name,
+        value: name,
+        default: name === picked,
+        description: buyText(name, owned),
+      })))));
     if (picked) {
-      const c = itemByName(picked);
-      const { price, used } = priceFor(c, owned);
+      const card = itemByName(picked);
+      const { price, used } = priceFor(card, owned);
       const holder = heldIn(picked, owned);
       const mine = held.includes(picked);
       const full = countItems(owned) - used.length >= MAX_ITEMS;
       // a full build sells one for it (buyItem counts the refund)
-      const sale = full ? Math.max(0, ...held.filter((n) => !used.includes(n)).map((n) => sellPrice(itemByName(n), record.corrupted))) : 0;
-      const why = mine ? 'You already own this.' : holder ? `Already part of ${holder}.` : record.corrupted && used.includes(record.corrupted.name) ? `That would use up your corrupted ${record.corrupted.name}.`
+      const sale = full
+        ? Math.max(
+          0,
+          ...held
+            .filter((itemName) => !used.includes(itemName))
+            .map((itemName) => sellPrice(itemByName(itemName), record.corrupted)),
+        )
+        : 0;
+      const why = mine ? 'You already own this.' : holder ? `Already part of ${holder}.` : record.corrupted
+        && used.includes(record.corrupted.name) ? `That would use up your corrupted ${record.corrupted.name}.`
         : price > balance + sale ? `You need ${fmt(price - balance - sale)} more souls.` : null;
-      const lines = [`**${picked}**  -  ${c.Activation === 'Passive' ? 'Passive' : 'Active'}`, ...itemLines(c)];
+      const lines = [`**${picked}**  -  ${card.Activation === 'Passive' ? 'Passive' : 'Active'}`, ...itemLines(card)];
       if (used.length) lines.push(titleCase(`Upgrades ${used.join(' + ')} for ${fmt(price)} souls, ${fmt(TIER_PRICE[tier] - price)} off.`));
       // full: what's left depends on the item sold
-      lines.push(why ? `*${why}*` : titleCase(`Costs ${fmt(price)} souls.${full ? '' : ` You will have ${fmt(balance - price)} left.`}`));
-      if (full && !why) lines.push(titleCase(room ? `Your build is full at ${MAX_ITEMS} Items. Choose an Item to sell for ${picked}.` : `Your build is full at ${MAX_ITEMS} Items. Buy asks which Item to sell for it.`));
-      e.setDescription(lines.join('\n'));
+      lines.push(why
+        ? `*${why}*`
+        : titleCase(`Costs ${fmt(price)} souls.${full ? '' : ` You will have ${fmt(balance - price)} left.`}`));
+      if (full && !why) lines.push(titleCase(room
+        ? `Your build is full at ${MAX_ITEMS} Items. Choose an Item to sell for ${picked}.`
+        : `Your build is full at ${MAX_ITEMS} Items. Buy asks which Item to sell for it.`));
+      shopEmbed.setDescription(lines.join('\n'));
       if (full && !why && room) { // that item is sold for half its price and the new one takes its slot, in one go
-        const sellable = held.filter((n) => !used.includes(n));
-        components.push(row(new StringSelectMenuBuilder().setCustomId(`${ROOM_ID}:${member.id}:${tab}:${tier}:${picked}`).setPlaceholder(titleCase(`Sell an Item for ${picked}`))
-          .addOptions(sellable.map((n) => ({ label: n, value: n, description: titleCase(`Sells for ${fmt(sellPrice(itemByName(n), record.corrupted))} souls${record.corrupted?.name === n ? ', corrupted' : ''}`) })))));
+        const sellable = held.filter((itemName) => !used.includes(itemName));
+        components.push(row(new StringSelectMenuBuilder()
+          .setCustomId(`${ROOM_ID}:${member.id}:${tab}:${tier}:${picked}`)
+          .setPlaceholder(titleCase(`Sell an Item for ${picked}`))
+          .addOptions(sellable.map((itemName) => ({
+            label: itemName,
+            value: itemName,
+            description: titleCase(`Sells for ${fmt(sellPrice(itemByName(itemName), record.corrupted))} souls${record.corrupted?.name === itemName ? ', corrupted' : ''}`),
+          })))));
       }
-      buy = new ButtonBuilder().setCustomId(`${BUY_ID}:${member.id}:${tab}:${tier}:${picked}`).setLabel(`Buy: ${fmt(price)}`).setStyle(ButtonStyle.Success).setDisabled(!!why);
+      buy = new ButtonBuilder()
+        .setCustomId(`${BUY_ID}:${member.id}:${tab}:${tier}:${picked}`)
+        .setLabel(`Buy: ${fmt(price)}`)
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(!!why);
     }
   } else if (tab === 'broker') { // corrupt one owned tier 3 or 4 item (one per hero), only while he is open
     const open = brokerOpen(now) || !cooldownsOnNow();
-    const choices = held.filter((n) => corruptible(itemByName(n)) && n !== record.legendary);
+    const choices = held.filter((itemName) => corruptible(itemByName(itemName)) && itemName !== record.legendary);
     const lines = [titleCase(brokerLine(now)), titleCase("Corrupting makes an item stronger, with one random drawback. It costs the item's price again, and a hero can have one."),
       titleCase('Each item below lists what corrupting it changes. The drawback is rolled when you corrupt it.')];
     if (record.corrupted) lines.push(titleCase(`${record.hero} already has a corrupted item. Sell it to corrupt another.`));
-    e.setDescription(lines.join('\n'));
+    shopEmbed.setDescription(lines.join('\n'));
     // what corrupting each item changes, the corrupted one with its drawback; Discord allows 6,000 characters in all
     let room = 5000 - lines.join('\n').length;
     for (const name of choices.slice(0, 20)) {
-      const value = record.corrupted?.name === name ? corruptionBlock(record.corrupted) : (bonusLines(name).join('\n') || 'None Listed').slice(0, 1024);
-      const field = { name: record.corrupted?.name === name ? `${name}: Corrupted` : `${name}  -  ${fmt(corruptPrice(itemByName(name)))} Souls`, value };
+      const blockText = record.corrupted?.name === name
+        ? corruptionBlock(record.corrupted)
+        : (bonusLines(name).join('\n') || 'None Listed').slice(0, 1024);
+      const field = {
+        name: record.corrupted?.name === name
+          ? `${name}: Corrupted`
+          : `${name}  -  ${fmt(corruptPrice(itemByName(name)))} Souls`,
+        value: blockText,
+      };
       room -= field.name.length + field.value.length;
       if (room < 0) break;
-      e.addFields(field);
+      shopEmbed.addFields(field);
     }
     const can = open && !record.corrupted; // lit and corruptible; otherwise greyed
     pic = await brokerPage({
-      open, timer: timeLeft(brokerOpen(now) ? brokerCloses(now) - now : brokerNext(now) - now), empty: titleCase('Corrupting needs a tier 3 or 4 item.'),
-      cards: choices.map((name) => (record.corrupted?.name === name ? { name, state: { glow: BROKER, ribbon: 'CORRUPTED', note: drawbackText(record.corrupted), noteColor: BROKER } }
-        : { name, state: can ? { glow: BROKER, ribbon: 'CORRUPT', note: `${fmt(corruptPrice(itemByName(name)))} Souls` } : { poor: true, note: `${fmt(corruptPrice(itemByName(name)))} Souls` } })),
+      open, timer: timeLeft(brokerOpen(now)
+        ? brokerCloses(now) - now
+        : brokerNext(now) - now), empty: titleCase('Corrupting needs a tier 3 or 4 item.'),
+      cards: choices.map((name) => (record.corrupted?.name === name ? {
+        name,
+        state: { glow: BROKER, ribbon: 'CORRUPTED', note: drawbackText(record.corrupted), noteColor: BROKER },
+      }
+        : {
+          name,
+          state: can
+            ? { glow: BROKER, ribbon: 'CORRUPT', note: `${fmt(corruptPrice(itemByName(name)))} Souls` }
+            : { poor: true, note: `${fmt(corruptPrice(itemByName(name)))} Souls` },
+        })),
     });
     if (open && !record.corrupted && choices.length) {
-      components.push(row(new StringSelectMenuBuilder().setCustomId(`${CORRUPT_ID}:${member.id}`).setPlaceholder(titleCase('Corrupt an Item'))
-        .addOptions(choices.map((name) => ({ label: name, value: name, description: titleCase(`Costs ${fmt(corruptPrice(itemByName(name)))} souls`) })))));
+      components.push(row(new StringSelectMenuBuilder()
+        .setCustomId(`${CORRUPT_ID}:${member.id}`)
+        .setPlaceholder(titleCase('Corrupt an Item'))
+        .addOptions(choices.map((name) => ({
+          label: name,
+          value: name,
+          description: titleCase(`Costs ${fmt(corruptPrice(itemByName(name)))} souls`),
+        })))));
     }
   } else { // sell: half the price back (a legendary can't be sold)
     const sellable = held.filter((name) => name !== record.legendary);
     pic = await listPage({
-      title: 'Sell Items', line: titleCase('Items sell back for half of what they cost.'), accent: '#e4b20c', empty: titleCase(`${record.hero} has no items.`),
-      cards: held.map((name) => ({ name, state: name === record.legendary ? { note: "Can't Be Sold", noteColor: '#8f867b' } : { corrupted: record.corrupted?.name === name, note: `${fmt(sellPrice(itemByName(name), record.corrupted))} Souls` } })),
+      title: 'Sell Items', line: titleCase('Items sell back for half of what they cost.'), accent: '#e4b20c',
+      empty: titleCase(`${record.hero} has no items.`),
+      cards: held.map((name) => ({
+        name,
+        state: name === record.legendary
+          ? { note: "Can't Be Sold", noteColor: '#8f867b' }
+          : {
+            corrupted: record.corrupted?.name === name,
+            note: `${fmt(sellPrice(itemByName(name), record.corrupted))} Souls`,
+          },
+      })),
     });
     if (sellable.length) {
-      components.push(row(new StringSelectMenuBuilder().setCustomId(`${SELL_ID}:${member.id}`).setPlaceholder(titleCase('Sell an item back for half its price'))
-        .addOptions(sellable.map((name) => ({ label: name, value: name, description: titleCase(`Sells for ${fmt(sellPrice(itemByName(name), record.corrupted))} souls${record.corrupted?.name === name ? ', corrupted' : ''}`) })))));
+      components.push(row(new StringSelectMenuBuilder()
+        .setCustomId(`${SELL_ID}:${member.id}`)
+        .setPlaceholder(titleCase('Sell an item back for half its price'))
+        .addOptions(sellable.map((name) => ({
+          label: name,
+          value: name,
+          description: titleCase(`Sells for ${fmt(sellPrice(itemByName(name), record.corrupted))} souls${record.corrupted?.name === name ? ', corrupted' : ''}`),
+        })))));
     }
   }
   const button = (id, label) => new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(ButtonStyle.Secondary);
-  components.push(row(button(`${BACK_ID}:${member.id}`, 'Back'), button(`${HEROCARD_ID}:${member.id}`, 'Hero'), ...(buy ? [buy] : [])));
-  return { embeds: [e], components, files: [soulsFile(), tab === 'broker' ? brokerPicture() : await heroPicture(record.hero), new AttachmentBuilder(pic, { name: 'shop.jpg' })] };
+  components.push(row(
+    button(`${BACK_ID}:${member.id}`, 'Back'),
+    button(`${HEROCARD_ID}:${member.id}`, 'Hero'),
+    ...(buy ? [buy] : []),
+  ));
+  return {
+    embeds: [shopEmbed],
+    components,
+    files: [
+      soulsFile(),
+      tab === 'broker' ? brokerPicture() : await heroPicture(record.hero),
+      new AttachmentBuilder(pic, { name: 'shop.jpg' }),
+    ],
+  };
 }
 // A picture with its empty border cut off, on a square (the camp triangles sit small in their files; an
 // author icon is only 24 px). Kept per file.
@@ -191,16 +299,27 @@ async function trimmed(file) {
   if (!trims.has(file)) {
     const img = await loadImage(file);
     const probe = createCanvas(img.width, img.height);
-    const g = probe.getContext('2d');
-    g.drawImage(img, 0, 0);
-    const { data } = g.getImageData(0, 0, img.width, img.height);
+    const context = probe.getContext('2d');
+    context.drawImage(img, 0, 0);
+    const { data: pixels } = context.getImageData(0, 0, img.width, img.height);
     let [x0, y0, x1, y1] = [img.width, img.height, 0, 0];
-    for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) if (data[(y * img.width + x) * 4 + 3] > 16) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-    const [w, h] = [Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1)];
-    const side = Math.max(w, h);
-    const out = createCanvas(side, side);
-    out.getContext('2d').drawImage(img, x0, y0, w, h, (side - w) / 2, (side - h) / 2, w, h);
-    trims.set(file, out.toBuffer('image/png'));
+    for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) if (pixels[(y * img.width + x) * 4
+      + 3] > 16) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    const [width, height] = [Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1)];
+    const side = Math.max(width, height);
+    const square = createCanvas(side, side);
+    square.getContext('2d').drawImage(
+      img,
+      x0,
+      y0,
+      width,
+      height,
+      (side - width) / 2,
+      (side - height) / 2,
+      width,
+      height,
+    );
+    trims.set(file, square.toBuffer('image/png'));
   }
   return trims.get(file);
 }

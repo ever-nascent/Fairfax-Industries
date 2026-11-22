@@ -210,7 +210,7 @@ class KineticCarbine extends Ability {
     const factor = [this.data, ...this.data.Upgrades.slice(0, this.tier)].reduce((sum, upgrade) => sum
       + (upgrade.MaxBonusBulletDamage?.Scale?.Value ?? 0), 0) / 100;
     const options = { headshot: fight.rng() < headshotChance(this.unit), carbine: true };
-    const express = this.unit.items.find((index) => index.name === 'Express Shot');
+    const express = this.unit.items.find((candidate) => candidate.name === 'Express Shot');
     const expressed = !!express?.fire();
     const amount = fight.shotDamage(this.unit, target)
       * HEROES[this.unit.name].Weapon.BulletsPerBurst
@@ -230,7 +230,7 @@ class KineticCarbine extends Ability {
     );
     // the on-shot items hear it as a bullet that landed
     const hit = { source: this.unit, target, amount, dealt, type: 'bullet', opts: options };
-    for (const heldItem of this.unit.items.filter((index) => CARBINE_PROCS.has(index.name))) fight.as(
+    for (const heldItem of this.unit.items.filter((candidate) => CARBINE_PROCS.has(candidate.name))) fight.as(
       heldItem,
       () => { heldItem.on('shot', fight, hit); if (target.alive) heldItem.on('bulletHit', fight, hit); },
     );
