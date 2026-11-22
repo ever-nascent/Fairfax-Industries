@@ -151,7 +151,7 @@ function controls(id, game) {
   const menu = (half, from, to) => {
     const left = [];
     for (let code = from.charCodeAt(0); code <= to.charCodeAt(0); code++) if (!taken.has(String.fromCharCode(code))) left.push(String.fromCharCode(code));
-    const select = new StringSelectMenuBuilder().setCustomId(`${BUTTON_ID}:${id}:${half}`).setPlaceholder(`Letters ${from} - ${to}  (${left.length} left)`);
+    const select = new StringSelectMenuBuilder().setCustomId(`${BUTTON_ID}:${id}:${half}`).setPlaceholder(`Letters ${from} - ${to}: ${left.length} Left`);
     // a dropdown needs at least one option: with none left it is switched off
     select.addOptions(left.length ? left.map((letter) => ({ label: letter, value: letter })) : [{ label: '-', value: 'none' }]);
     return new ActionRowBuilder().addComponents(select.setDisabled(!left.length));
@@ -239,7 +239,7 @@ async function solveError(id, userId) {
   return found.error ?? (found.stale ? 'That story is already finished. Start a new one with `/mini-game`.' : null);
 }
 const solveModal = (id) => new ModalBuilder().setCustomId(`${SOLVE_ID}:${id}`).setTitle('Solve It').addComponents(
-  new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('answer').setLabel("The word (a wrong answer wakes her)").setStyle(TextInputStyle.Short).setMaxLength(60).setRequired(true)),
+  new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('answer').setLabel("The Word: Wrong Answers Wake Her").setStyle(TextInputStyle.Short).setMaxLength(60).setRequired(true)),
 );
 
 // Time ran out (casino.js expireGames): once a letter has been picked the player walked away from a story half read, so it is lost; before that

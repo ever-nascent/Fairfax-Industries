@@ -9,6 +9,7 @@ module.exports = {
   once: true,
   async execute(client) {
     const guild = ourGuild(client);
-    if (guild) await ensureMemberRoles(guild).catch((e) => console.error('[roles] Member roles failed:', e));
+    if (!guild) return;
+    await ensureMemberRoles(guild).catch((error) => console.error('[roles] Member roles failed:', error));
   },
 };

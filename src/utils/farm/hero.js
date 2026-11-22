@@ -20,7 +20,7 @@ const heroNames = () => Object.keys(HEROES);
 const roster = () => heroNames().filter((n) => LOGIC[n]);
 const heroInfo = (name) => LOGIC[name]?.info ?? [];
 
-// The "vs. NPCs" bonuses (Monster Rounds) at `scale` of the wiki's numbers: in /descend every enemy is an NPC, so a tier 1 item was always on (halved there).
+// The "vs. NPCs" bonuses (Monster Rounds) at `scale` of the wiki's numbers: in /farm descend every enemy is an NPC, so a tier 1 item was always on (halved there).
 function scaleNpc(s, scale) {
   const w = s.npcWeapon * (1 - scale);
   s.weaponDamageMult -= w;
@@ -40,8 +40,8 @@ function buildHero(name, { boons = 0, items = [], buffs = {}, bridge = [], tiers
   const data = HEROES[name];
   if (!data) throw new Error(`Unknown hero: ${name}`);
   const unit = new Unit({ name, team: 'hero', stats: heroStats(data, { boons, items, buffs, bridge, corrupted, enhanced, fragile, tempered, rebirth }) });
-  healthScale *= 1 + tuning; // /descend's per-hero tuning (descent.js TUNING): this much more (or less) health and damage
-  if (healthScale !== 1) unit.health = unit.stats.maxHealth *= healthScale; // a /descend ascension (A14: lower max health)
+  healthScale *= 1 + tuning; // /farm descend's per-hero tuning (descent.js TUNING): this much more (or less) health and damage
+  if (healthScale !== 1) unit.health = unit.stats.maxHealth *= healthScale; // a /farm descend ascension (A14: lower max health)
   if (tuning) unit.stats.damageDealt = (unit.stats.damageDealt ?? 0) + tuning;
   if (npcScale !== 1) scaleNpc(unit.stats, npcScale);
   if (lesson) unit.lesson = lesson; // Dynamo's Lesson (Descend): damage to and from the kinds it studied (engine.js damage)

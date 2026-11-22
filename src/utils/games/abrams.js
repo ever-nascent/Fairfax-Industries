@@ -115,7 +115,7 @@ function heroMenus(id, what, names, placeholder) {
     new ActionRowBuilder().addComponents(
       new StringSelectMenuBuilder()
         .setCustomId(`${BUTTON_ID}:${id}:${what}:${i}`)
-        .setPlaceholder(parts.length > 1 ? `${placeholder} (${part[0]} to ${part.at(-1)})` : placeholder)
+        .setPlaceholder(parts.length > 1 ? `${placeholder}: ${part[0]} to ${part.at(-1)}` : placeholder)
         .addOptions(part.map((n) => ({ label: n, value: n, ...(emojiOf(n) ? { emoji: emojiOf(n) } : {}) }))),
     ),
   );
@@ -156,7 +156,7 @@ async function soloView(id, game, footer) {
 // A duel's clue log for one detective (the last 8, so a field stays under Discord's 1,024 characters).
 const clueField = (game, userId) => {
   const asked = game.hunts[userId].asked;
-  return [`${nameOf(game, userId)}'s Clues`, asked.length ? asked.slice(-8).map(clueLine).join('\n') : 'None yet'];
+  return [`${nameOf(game, userId)}'s Clues`, asked.length ? asked.slice(-8).map(clueLine).join('\n') : 'None Yet'];
 };
 async function duelBoards(id, game, extra = {}) {
   return renderDuel([game.userId, game.opponentId].map((u) => ({ detective: nameOf(game, u), ...boardPicture(id, game, u), ...(extra[u] ?? {}) })));
@@ -181,7 +181,7 @@ async function duelView(id, game, footer) {
 }
 const playView = (id, game, footer) => (solo(game) ? soloView(id, game, footer) : duelView(id, game, footer));
 
-const rematchButton = (game) => [`${AGAIN_ID}:${game.bet}:${game.userId}:${game.opponentId}`, `Rematch (${fmt(game.bet)})`, ButtonStyle.Primary];
+const rematchButton = (game) => [`${AGAIN_ID}:${game.bet}:${game.userId}:${game.opponentId}`, `Rematch: ${fmt(game.bet)}`, ButtonStyle.Primary];
 
 function inviteView(id, game) {
   const message = view({

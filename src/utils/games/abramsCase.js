@@ -47,13 +47,13 @@ const QUESTIONS = [
   { key: 'hat', text: 'Does the Character wear a **Hat**?', label: 'Does the Character wear a Hat?', group: 'Look and Lore', note: 'Hat?' },
   { key: 'glasses', text: 'Does the Character wear **Glasses** or **Goggles**?', label: 'Does the Character wear Glasses or Goggles?', group: 'Look and Lore', note: 'Glasses?' },
   { key: 'blade', text: 'Does the Character carry a **Blade**?', label: 'Does the Character carry a Blade?', group: 'Look and Lore', note: 'Blade?' },
-  { key: 'firstRoster', text: "Was the Character in Deadlock's **First Roster** (April 2024)?", label: "Was the Character in Deadlock's First Roster (April 2024)?", group: 'Look and Lore', note: 'Day one?' },
+  { key: 'firstRoster', text: "Was the Character in Deadlock's **First Roster** in April 2024?", label: "Was the Character in Deadlock's First Roster in April 2024?", group: 'Look and Lore', note: 'Day one?' },
 ];
 
 // Each hero's answers, one letter per question in QUESTIONS order: Y = yes, N = no.
 const ANSWERS = {
-  'Abrams': 'YNYYNNNYYNYNYNNNNNYNNYNYYNNYNYNY',
-  'Apollo': 'YNYYNNNYYNYNNYNNYNNNNNNYYNNYNNYN',
+  'Abrams': 'YNYYNNNYYNYNYNNNNNYNNYNYYYNYNYNY',
+  'Apollo': 'YNYYNNNYYNYNNYNNYNNNNNNYYYNYNNYN',
   'Baba': 'NYYNNNYNNNYYYNNNYNNYYNYYNNNNYYNN',
   'Bebop': 'NNYNYNNYNNYNNNNNYNNNNNNNNNNNNNNY',
   'Billy': 'NNYYYYNNYNNNNNNNNNNNNYNNNNNYNNNN',
@@ -67,7 +67,7 @@ const ANSWERS = {
   'Grey Talon': 'YYNNYYYYYNNNNYNNYNNNNNNYNNNNNNNY',
   'Haze': 'NNNNYYNNNNYNNNNNNNNYNYYYNNNNYNYY',
   'Holliday': 'YNYNNYNNYNNNYNNYNNNNNNYYNNNYYNNN',
-  'Infernus': 'YNNNNYNNYNNNYNNNNNNYNNNYNNNYYNNY',
+  'Infernus': 'YNNNNYNNYNNNYNNNNNNYNNNYNNNYYYNY',
   'Ivy': 'YYNYNYNYYNYYYNYYNNNYNNYNNYNNYNNY',
   'Kelvin': 'NNYNYYNNYNYNYNNNNNNNNNNYNNYYNNNY',
   'Lady Geist': 'NYNNYYNNNNYNYNNYNNNNNNYYNNNNNNNY',

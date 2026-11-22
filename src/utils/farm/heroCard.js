@@ -1,4 +1,4 @@
-// The picture on the hero screen (/hero, or the Hero button on /base), drawn after the in-game HUD ("it looks a lot better than
+// The picture on the hero screen (/farm hero, or the Hero button on /farm base), drawn after the in-game HUD ("it looks a lot better than
 // ours"): the level badge with its ring and the souls, the three stat groups under their emblems (weapon orange, vitality green, spirit purple),
 // the items as the HUD shows them (the item's own picture with its tier numeral in the corner, 2 x 2 per kind = the HUD's 6 x 2 grid), and the ability bar: white discs with
 // the ability glyphs, numbered 1-4, with the three upgrade pips above each. Art: assets/farm/ui and assets/farm/items (the game's own icons from
@@ -169,7 +169,7 @@ async function itemTile(g, name, kind, x, y, frame = `rgba(${kind.rgb},0.9)`, fr
 
 // view: { hero, progress, pointsLeft, abilities: [{ slot, name, tier, locked }], stats: { label: text }, items: { weapon: [names], vitality: [...], spirit: [...] }, souls,
 //   corrupted: item name (or a list of names) | undefined, legendary: the one in the legendary slot | undefined (the card grows a row for it),
-//   counter: { top, amount, label } | undefined (a /descend run: what stands in for the level's souls and the hero's souls, which a run has none of) }
+//   counter: { top, amount, label } | undefined (a /farm descend run: what stands in for the level's souls and the hero's souls, which a run has none of) }
 async function heroCard(view) {
   const H = BASE_H + (view.legendary ? LEGEND_H : 0);
   const c = createCanvas(W, H);
@@ -370,7 +370,7 @@ async function heroCard(view) {
     if (a.locked) {
       g.fillStyle = 'rgba(255,255,255,0.4)';
       g.font = FONT(12);
-      g.fillText(`Unlocks at level ${unlockLevel(a.slot)}`, cx, cy + 94);
+      g.fillText(`Unlocks at Level ${unlockLevel(a.slot)}`, cx, cy + 94);
     }
     g.textAlign = 'left';
   }

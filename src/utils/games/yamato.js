@@ -93,7 +93,7 @@ const stanceButtons = (id) =>
   [Object.entries(STANCES).map(([key, s]) => [`${BUTTON_ID}:${id}:${key}`, null, ButtonStyle.Secondary, { emoji: s.emoji }])];
 const stanceKey = () => Object.keys(STANCES).map((k) => `${stanceText(k)} Beats ${STANCES[STANCES[k].beats].emoji}`);
 const ready = (game, userId) => (game.picks[userId] ? 'Ready' : 'Choosing...');
-const rematchButton = (game) => [`${AGAIN_ID}:${game.bet}:${game.userId}:${game.opponentId}`, `Rematch (${fmt(game.bet)})`, ButtonStyle.Primary];
+const rematchButton = (game) => [`${AGAIN_ID}:${game.bet}:${game.userId}:${game.opponentId}`, `Rematch: ${fmt(game.bet)}`, ButtonStyle.Primary];
 
 function inviteView(id, game) {
   const message = view({

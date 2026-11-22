@@ -20,6 +20,7 @@ const SLOT = { Weapon: 'Weapon', Armor: 'Vitality', Tech: 'Spirit' };
 const COLOR = { Weapon: 0xe0a030, Armor: 0x6cb04a, Tech: 0xa070d8 }; // the game's shop colours: orange, green, purple
 const VIEWS = { details: 'Details', enhanced: 'Enhanced', corrupted: 'Corrupted' };
 const have = (item) => fs.existsSync(itemFile(item.Name));
+const tierText = (item) => (item.Tier === 5 ? 'Legendary' : `Tier ${item.Tier}`);
 
 // ---- search ----
 const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -70,8 +71,8 @@ function search(text, limit = 25) {
     .sort((a, b) => b.s - a.s || a.item.Name.localeCompare(b.item.Name)).slice(0, limit).map((m) => m.item);
 }
 
-// The autocomplete list: "Toxic Bullets  -  Spirit, Tier 3, 3,200" (the pick is just the name).
-const choices = (text) => search(text).map((i) => ({ name: `${i.Name}  -  ${SLOT[i.Slot]}, Tier ${i.Tier}, ${fmt(i.Cost)}`.slice(0, 100), value: i.Name }));
+// The autocomplete list: "Toxic Bullets  -  Spirit, Tier 3, 3,200", a legendary says Legendary (the pick is just the name).
+const choices = (text) => search(text).map((i) => ({ name: `${i.Name}  -  ${SLOT[i.Slot]}, ${tierText(i)}, ${fmt(i.Cost)}`.slice(0, 100), value: i.Name }));
 
 // What was typed in the command's box, resolved to one card: an exact name, else the best match if it is a good one.
 function resolve(text) {
@@ -102,14 +103,14 @@ async function pictureOf(item, view) {
   return new AttachmentBuilder(canvas.toBuffer('image/png'), { name: `${view}_${name}` });
 }
 const wiki = (card) => `https://deadlock.wiki/${encodeURIComponent(card.Name.replace(/ /g, '_'))}`;
-const names = (list) => list.map((i) => `**${i.Name}** (${fmt(i.Cost)})`).join('\n') || 'Nothing';
+const names = (list) => list.map((i) => `**${i.Name}**: ${fmt(i.Cost)}`).join('\n');
 
 function sectionOf(card, view) {
-  if (view === 'details') return itemLines(card).join('\n');
-  if (view === 'enhanced') return ['**Enhanced Bonuses**', ...(bonusLines(card.Name, 'enhanced').length ? bonusLines(card.Name, 'enhanced') : ['None listed'])].join('\n');
+  if (view === 'details') return itemLines(card).join('\n\n'); // a blank line between effects
+  if (view === 'enhanced') return ['**Enhanced Bonuses**', ...(bonusLines(card.Name, 'enhanced').length ? bonusLines(card.Name, 'enhanced') : ['None Listed'])].join('\n');
   const tier = card.Tier === 4 ? 1 : 0; // DRAWBACKS ranges: [tier 3, tier 4]
   const drawbacks = Object.values(DRAWBACKS).map((d) => `${d.name} -${d.range[tier][0]} to -${d.range[tier][1]}${d.unit}`);
-  return ['**Corrupted Bonuses**', ...(bonusLines(card.Name).length ? bonusLines(card.Name) : ['None listed']), '', '**Drawback** (one is rolled when The Broker corrupts it)', ...drawbacks].join('\n');
+  return ['**Corrupted Bonuses**', ...(bonusLines(card.Name).length ? bonusLines(card.Name) : ['None Listed']), '', '**Possible Drawbacks**', ...drawbacks].join('\n');
 }
 
 // Everything to send for one item and view. The item is the thumbnail; an item with an upgrade tree (parts or upgrades) also gets the View Upgrade Tree dropdown,
@@ -121,10 +122,14 @@ async function itemView(card, view = 'details', userId = '0') {
     .setDescription(sectionOf(card, view).slice(0, 4000))
     .addFields(
       { name: 'Cost', value: soulsText(card.Cost), inline: true },
-      { name: 'Type', value: `${SLOT[card.Slot]}, ${card.Tier === 5 ? 'Legendary' : `Tier ${card.Tier}`}`, inline: true },
+      { name: 'Type', value: SLOT[card.Slot], inline: true },
+      { name: 'Tier', value: card.Tier === 5 ? 'Legendary' : String(card.Tier), inline: true },
       { name: 'Use', value: card.Activation === 'Passive' ? 'Passive' : 'Active', inline: true },
     );
-  if (view === 'details') e.addFields({ name: 'Built From', value: names(builtFrom(card)), inline: true }, { name: 'Upgrades Into', value: names(upgradesInto(card)), inline: true });
+  if (view === 'details') { // only the parts of the tree it has
+    if (builtFrom(card).length) e.addFields({ name: 'Built From', value: names(builtFrom(card)), inline: true });
+    if (upgradesInto(card).length) e.addFields({ name: 'Upgrades Into', value: names(upgradesInto(card)), inline: true });
+  }
   const shown = have(card);
   const picture = shown && (await pictureOf(card, view));
   if (picture) e.setThumbnail(`attachment://${picture.name}`);
@@ -134,7 +139,7 @@ async function itemView(card, view = 'details', userId = '0') {
   const tree = [...builtFrom(card).map((i) => [i, 'Built from']), ...upgradesInto(card).map((i) => [i, 'Upgrades into'])].slice(0, 25).map(([i, how]) => ({ i, how }));
   if (tree.length) {
     components.push(new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`${TREE_ID}:${userId}`).setPlaceholder('View Upgrade Tree')
-      .addOptions(tree.map(({ i, how }) => ({ label: i.Name, description: `${how} - Tier ${i.Tier}, ${fmt(i.Cost)} souls`, value: i.Name })))));
+      .addOptions(tree.map(({ i, how }) => ({ label: i.Name, description: `${how} - ${tierText(i)}, ${fmt(i.Cost)} Souls`, value: i.Name })))));
   }
   return { embeds: [e], files: picture ? [picture] : [], components };
 }

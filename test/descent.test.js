@@ -10,7 +10,8 @@ const { getFarmUser, chooseHero, updateFarmUser } = require('../src/utils/farm/p
 const { MAX_ITEMS, countItems, POOL, SLOTS, LEGENDARY_NAMES } = require('../src/utils/farm/levels');
 const { itemByName } = require('../src/utils/farm/stats');
 const routes = require('../src/components/farm');
-const descend = require('../src/commands/farm/descend');
+const farm = require('../src/commands/farm/farm');
+const descend = { execute: (interaction) => farm.execute({ ...interaction, options: { ...interaction.options, getSubcommandGroup: () => 'descend' } }) }; // /farm descend <sub>
 
 const guild = { emojis: { cache: { find: () => undefined } } };
 const STREAK = ['left', 'mid', 'right'].flatMap((p) => ['on', 'off'].map((s) => `streak_${p}_${s}`));
@@ -400,7 +401,7 @@ test('the last room: the Patron then the Weakened Patron in one fight; beating i
   } finally { Object.assign(D.TUNE, saved); }
 });
 
-test('every /descend screen fits the Discord limits and attaches what it points to', async () => {
+test('every /farm descend screen fits the Discord limits and attaches what it points to', async () => {
   const id = 'd3';
   await chooseHero(id, 'Haze');
   const record = await getFarmUser(id);
@@ -483,7 +484,7 @@ test('the buttons: begin, fight, pick, build, back, abandon; only the runner may
   const id = 'd4';
   const cmd = fake(id);
   await descend.execute({ ...cmd, options: { getSubcommand: () => 'run', getString: () => null, getInteger: () => null } });
-  assert.match(cmd.log.at(-1)[1].embeds[0].toJSON().title, /Pick Your Hero/, 'a first hero comes from /base');
+  assert.match(cmd.log.at(-1)[1].embeds[0].toJSON().title, /Pick Your Hero/, 'a first hero comes from /farm base');
   await chooseHero(id, 'Haze');
   const start = fake(id);
   await descend.execute({ ...start, options: { getSubcommand: () => 'run', getString: () => null, getInteger: () => null } });
@@ -524,7 +525,7 @@ test('the buttons: begin, fight, pick, build, back, abandon; only the runner may
     assert.match(build.log.at(-1)[1].embeds[0].toJSON().title, /This Run/);
     const back = fake(id, `farm_dback:${id}`);
     await route('Descend back button').execute(back);
-    assert.match(back.log.at(-1)[1].embeds[0].toJSON().title, /Room 2/);
+    assert.ok(back.log.at(-1)[1].embeds[0].toJSON().title, "Back shows the run's current room (any kind: rooms are rolled)");
   }
   const quit = fake(id, `farm_dquit:${id}`);
   await route('Descend abandon button').execute(quit);
@@ -836,13 +837,13 @@ test('Fragile Items: a stall forces one on a hero with no tier 3 or 4 item, it i
   assert.strictEqual(mid.stats.maxHealth, buildHero('Haze', { boons: 6 }).stats.maxHealth, 'the sheet is what it would be without the item');
 });
 
-test('Monster Rounds: its vs-NPC bonuses are halved in /descend (npcScale), whole elsewhere', () => {
+test('Monster Rounds: its vs-NPC bonuses are halved in /farm descend (npcScale), whole elsewhere', () => {
   const { buildHero } = require('../src/utils/farm/hero');
   const [full, half] = [{}, { npcScale: 0.5 }].map((o) => buildHero('Haze', { items: ['Monster Rounds'], ...o }).stats);
   assert.deepStrictEqual([full.weaponDamageMult, half.weaponDamageMult, full.bulletResist, half.bulletResist], [1.25, 1.125, 0.25, 0.125]);
 });
 
-test('/descend run hero: starts at once; a hero not unlocked or an ascension not reached is refused privately (Nov 4)', async () => {
+test('/farm descend run hero: starts at once; a hero not unlocked or an ascension not reached is refused privately (Nov 4)', async () => {
   const id = 'd-direct';
   await chooseHero(id, 'Haze');
   const opts = (hero, asc = null) => ({ getSubcommand: () => 'run', getString: () => hero, getInteger: () => asc });

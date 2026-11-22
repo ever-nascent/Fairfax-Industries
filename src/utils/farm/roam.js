@@ -1,4 +1,4 @@
-// Hero Farming: `/jungle roam`. Every 30 minutes the hero goes roaming and comes back with a list of what it picked up:
+// Hero Farming: `/farm jungle roam`. Every 30 minutes the hero goes roaming and comes back with a list of what it picked up:
 // Crates, Tough Crates ("heavy boxes"), Sinner's Sacrifices, and Golden Statues, which can drop a permanent buff from today's buffs
 // (buffs.js: they rotate every day). Nothing fights back, so a roam can't fail.
 // placeholders, not final: how many finds (4-7), how common each is, a Sinner's Sacrifice giving 1 buff.

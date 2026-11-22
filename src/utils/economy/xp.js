@@ -1,4 +1,4 @@
-// XP, levels and souls. Members earn XP by chatting (and optionally by sitting in voice);
+// XP, levels and souls. Members earn XP by chatting, and by sitting in voice when staff turn it on;
 // every level-up pays souls, the server currency. Rules are in.
 const { EmbedBuilder } = require('discord.js');
 const { getStore } = require('../../storage');
@@ -10,7 +10,8 @@ const { findEmoji } = require('../guild');
 const ledger = require('./soulsLedger');
 const { currentGuild } = require('../guildContext');
 
-const MAX_LEVEL = 99;
+const MAX_LEVEL = 99; // the default level cap; staff change it with /xp-config max-level
+const LEVEL_LIMIT = 200; // the highest cap staff can set
 const DEFAULTS = {
   minXp: 15, // XP per counted message is random between minXp and maxXp
   maxXp: 25,
@@ -18,47 +19,80 @@ const DEFAULTS = {
   voiceEnabled: false,
   voiceXpPerMinute: 10,
   levelUpChannelId: null, // null = level-ups aren't announced
-  minLength: 0, // chat messages shorter than this (characters) earn no XP; 0 = any message counts
-  ignoredChannelIds: [], // channels (or categories) where chat and voice earn no XP
-  bagChance: 2, // Soul Bag (soulBag.js): % chance a counted chat message drops one; 0 = off
+  levelUpsOn: true, // /xp-config level-ups: off keeps the channel but posts nothing
+  minLength: 0, // chat messages shorter than this many characters earn no XP; 0 = any message counts
+  bagBlockedChannelIds: [], // channels or categories where no Soul Bag drops
+  // if not empty, Soul Bags drop only in these channels or categories; empty = anywhere not blocked
+  bagAllowedChannelIds: [],
+  ignoredChannelIds: [], // channels or categories where chat and voice earn no XP
+  bagChance: 2, // Soul Bag, soulBag.js: % chance a counted chat message drops one; 0 = off
   bagCooldownMinutes: 60, // at most one bag per this many minutes, whole server
+  maxLevel: MAX_LEVEL, // the level cap, 1 to LEVEL_LIMIT
 };
 const URN_BASE = 100 * SCALE; // day 1 of a streak
 const URN_PER_DAY = 20 * SCALE; // extra per day in a row
 const URN_MAX_DAYS = 7; // streak bonus stops growing here
-const BOOST_PRICE = 1600 * SCALE; // Soul Boost (Shop): 2x XP and souls for an hour; buying again adds an hour
+const BOOST_PRICE = 1600 * SCALE; // Soul Boost in the Shop: 2x XP and souls for an hour; buying again adds an hour
 const BOOST_MS = 60 * 60 * 1000;
-const REJUV_PRICE = 3200 * SCALE; // Rejuv (Shop): saves a broken /urn streak; carry up to REJUV_MAX, like the in-game 3 credits
+// Rejuv in the Shop: saves a broken /urn streak; carry up to REJUV_MAX, like the in-game 3 credits
+const REJUV_PRICE = 3200 * SCALE;
 const REJUV_MAX = 3;
-const TRIVIA_BASE = 25 * SCALE; // /trivia: a right answer pays this, +TRIVIA_STEP for each right answer in a row before it
+// /trivia: a right answer pays this, +TRIVIA_STEP for each right answer in a row before it
+const TRIVIA_BASE = 25 * SCALE;
 const TRIVIA_STEP = 5 * SCALE;
 const TRIVIA_MAX_STREAK = 10; // 25, 30... 70 at 10 in a row
 const TRIVIA_DAILY = 10; // right answers that pay per UTC day; after that trivia is for fun
 
-// a write rewrites data/xp.json (chat/voice XP is batched, see addXp). Fine for one community server; move to SQLite if it gets slow.
-const users = () => getStore('xp'); // key: user id (the bot only serves one server)
-const settings = () => getStore('xpSettings'); // key: guild id
+// The Shopkeeper's level-up lines, original and in his voice. {member} and {level} are filled in.
+const LEVEL_UP_LINES = [
+  "Look who's movin' up in the world! {member} just hit **level {level}**.",
+  "{member} made **level {level}**. Keep it up, kid, you're gonna need those Souls in my shop.",
+  "Well, would ya look at that. {member}'s at **level {level}** now. Drinks are on you.",
+  '{member} hit **level {level}**! I had money on ya the whole time. Mostly.',
+  "**Level {level}** for {member}. Don't let it go to your head, pal.",
+];
 
-// XP needed to go from `level` to `level + 1` (the MEE6 curve).
+// a write rewrites data/xp.json; chat and voice XP is batched, see addXp. Fine for one community server;
+// move to SQLite if it gets slow.
+const userStore = () => getStore('xp'); // key: user id; the bot only serves one server
+const settingsStore = () => getStore('xpSettings'); // key: guild id
+
+// The UTC calendar day of `date`, as 'YYYY-MM-DD'.
+const utcDay = (date) => date.toISOString().slice(0, 10);
+
+// XP needed to go from `level` to `level + 1`, on the MEE6 curve.
 const xpToNext = (level) => 5 * level * level + 50 * level + 100;
 // Souls paid for reaching `level`.
 const soulsFor = (level) => Math.round(25 * SCALE * level ** 1.5);
 
-// Total XP a member has on reaching `level` (the start of that level).
-const xpForLevel = (level) => Array.from({ length: Math.min(level, MAX_LEVEL) }, (_, l) => xpToNext(l)).reduce((a, b) => a + b, 0);
+// Total XP a member has on reaching `level`, the start of that level.
+const xpForLevel = (level, levelCap = MAX_LEVEL) =>
+  Array.from({ length: Math.min(level, levelCap) }, (_, earlierLevel) => xpToNext(earlierLevel))
+    .reduce((total, levelXp) => total + levelXp, 0);
 
-// Total XP -> { level, into (XP into this level), need (XP this level takes) }.
-function progress(totalXp) {
+// Total XP to { level, into, need }: `into` is the XP into this level and `need` is the XP this
+// level takes, 0 at the cap.
+function progress(totalXp, levelCap = MAX_LEVEL) {
   let level = 0;
-  let rest = totalXp;
-  while (level < MAX_LEVEL && rest >= xpToNext(level)) rest -= xpToNext(level++);
-  return { level, into: rest, need: level < MAX_LEVEL ? xpToNext(level) : 0 };
+  let xpLeft = totalXp;
+  while (level < levelCap && xpLeft >= xpToNext(level)) {
+    xpLeft -= xpToNext(level);
+    level++;
+  }
+  return { level, into: xpLeft, need: level < levelCap ? xpToNext(level) : 0 };
 }
 
-// cards: owned hero cards as '<slug>:<style>'; card: the one /rank shows (null = plain card).
-// boostUntil: when their Soul Boost runs out (ms timestamp; 0 = never bought).
+// The levels after `fromLevel` up to and including `toLevel`, lowest first. Empty when there are none.
+const levelsAfter = (fromLevel, toLevel) =>
+  Array.from({ length: Math.max(0, toLevel - fromLevel) }, (_, offset) => fromLevel + 1 + offset);
+
+// Souls an urn claim pays at this streak, before a Soul Boost.
+const urnPayout = (streak) => URN_BASE + URN_PER_DAY * (Math.min(streak, URN_MAX_DAYS) - 1);
+
+// cards: owned hero cards as '<slug>:<style>'; card: the one /rank shows; null = plain card.
+// boostUntil: when their Soul Boost runs out, as a ms timestamp; 0 = never bought.
 // triviaStreak: right answers in a row; triviaDay / triviaPaid: the UTC day and how many right answers paid on it.
-// rejuvs: Rejuvs they carry (0-3). dealDay: the UTC day they last took the Shop's Daily Deal (shop/dailyDeal.js).
+// rejuvs: Rejuvs they carry, 0 to 3. dealDay: the UTC day they last took the Shop's Daily Deal, shop/dailyDeal.js.
 const blankUser = () => ({
   xp: 0, level: 0, souls: 0, lastXpAt: 0, urnDay: null, urnStreak: 0, cards: [], card: null, boostUntil: 0,
   triviaStreak: 0, triviaDay: null, triviaPaid: 0, rejuvs: 0, dealDay: null,
@@ -68,14 +102,14 @@ const blankUser = () => ({
 const boostMultiplier = (user, now = Date.now()) => (user.boostUntil > now ? 2 : 1);
 
 async function getUser(userId) {
-  return { ...blankUser(), ...(await users().get(userId)) };
+  return { ...blankUser(), ...(await userStore().get(userId)) };
 }
 
 // Changes one user inside the store lock. `change(user)` edits the copy it gets and returns the result for
 // the caller; the file is only written if the user actually changed.
 async function updateUser(userId, change, options) {
   let result;
-  await users().update(userId, (current) => {
+  await userStore().update(userId, (current) => {
     const user = { ...blankUser(), ...current };
     const before = JSON.stringify(user);
     result = change(user);
@@ -85,11 +119,16 @@ async function updateUser(userId, change, options) {
 }
 
 async function getSettings(guildId) {
-  return { ...DEFAULTS, ...(await settings().get(guildId)) };
+  return { ...DEFAULTS, ...(await settingsStore().get(guildId)) };
+}
+
+// This server's level cap (set with /xp-config max-level).
+async function maxLevel() {
+  return (await getSettings(currentGuild())).maxLevel;
 }
 
 async function updateSettings(guildId, change) {
-  return settings().update(guildId, (current) => {
+  return settingsStore().update(guildId, (current) => {
     const copy = { ...DEFAULTS, ...current };
     change(copy);
     return copy;
@@ -97,8 +136,8 @@ async function updateSettings(guildId, change) {
 }
 
 // True if `channel` (or its category, or a thread's parent) is on the no-XP list.
-const isIgnored = (s, channel) =>
-  [channel.id, channel.parentId, channel.parent?.parentId].some((id) => id && s.ignoredChannelIds.includes(id));
+const isIgnored = (s, channel, list = s.ignoredChannelIds) =>
+  [channel.id, channel.parentId, channel.parent?.parentId].some((id) => id && list.includes(id));
 
 const lastText = new Map(); // server:user id -> their previous message there, so repeating yourself earns nothing
 const sameText = (text) => text.trim().toLowerCase();
@@ -127,15 +166,16 @@ function voiceEarners(guild, s) {
 // Adds XP (respecting the chat cooldown when `fromChat`), pays souls for every level gained.
 // Returns { user, gained: [levels reached], souls: souls paid } or null if nothing changed.
 async function addXp(userId, amount, { fromChat = false, cooldownSeconds = 0 } = {}) {
+  const max = await maxLevel();
   const result = await updateUser(userId, (user) => {
     const now = Date.now();
-    if (user.level >= MAX_LEVEL) return null;
+    if (user.level >= max) return null;
     if (fromChat && now - user.lastXpAt < cooldownSeconds * 1000) return null;
     if (fromChat) user.lastXpAt = now;
 
     const boost = boostMultiplier(user, now);
     user.xp += amount * boost;
-    const { level } = progress(user.xp);
+    const { level } = progress(user.xp, max);
     const gained = [];
     for (let l = user.level + 1; l <= level; l++) gained.push(l);
     const souls = gained.reduce((sum, l) => sum + soulsFor(l), 0) * boost;
@@ -274,24 +314,25 @@ const EDITS = {
   add: (value, amount) => value + amount,
   subtract: (value, amount) => value - amount,
   set: (_value, amount) => amount,
-  'set-level': (_value, level) => xpForLevel(level), // XP only: the start of that level
+  'set-level': (_value, level, max) => xpForLevel(level, max), // XP only: the start of that level
   reset: () => 0,
 };
 
 // Pure: a copy of `user` with `stat` ('xp' or 'souls') edited. Never below 0; the level follows
 // the XP, and levels gained this way pay no souls.
-function applyEdit(user, { stat, action, amount = 0 }) {
-  const edited = { ...user, [stat]: Math.max(0, EDITS[action](user[stat], amount)) };
-  return { ...edited, level: progress(edited.xp).level };
+function applyEdit(user, { stat, action, amount = 0 }, max = MAX_LEVEL) {
+  const edited = { ...user, [stat]: Math.max(0, EDITS[action](user[stat], amount, max)) };
+  return { ...edited, level: progress(edited.xp, max).level };
 }
 
 // Saves applyEdit's result. Returns the updated user.
 async function editUser(userId, edit) {
+  const max = await maxLevel();
   let before = 0;
-  const user = await users().update(userId, (current) => {
+  const user = await userStore().update(userId, (current) => {
     const old = { ...blankUser(), ...current };
     before = old.souls;
-    return applyEdit(old, edit);
+    return applyEdit(old, edit, max);
   });
   ledger.record(userId, user.souls - before, 'staff', user.souls);
   return user;
@@ -299,7 +340,7 @@ async function editUser(userId, edit) {
 
 // How many members have souls and how many in all (what /souls reset-all would take).
 async function totalSouls() {
-  const held = Object.values(await users().all()).filter((u) => u.souls > 0);
+  const held = Object.values(await userStore().all()).filter((u) => u.souls > 0);
   return { members: held.length, souls: held.reduce((sum, u) => sum + u.souls, 0) };
 }
 
@@ -307,13 +348,13 @@ async function totalSouls() {
 // one file write per member; fine for a community server, batch it if the member count gets into the thousands.
 async function resetAllSouls() {
   const { members, souls } = await totalSouls();
-  for (const [userId, u] of Object.entries(await users().all())) if (u.souls > 0) await editUser(userId, { stat: 'souls', action: 'reset' });
+  for (const [userId, u] of Object.entries(await userStore().all())) if (u.souls > 0) await editUser(userId, { stat: 'souls', action: 'reset' });
   return { members, souls };
 }
 
 // Top `count` members by `by` ('xp' or 'souls'): [{ userId,...user }].
 async function leaderboard(count = 10, by = 'xp') {
-  const all = await users().all();
+  const all = await userStore().all();
   return Object.entries(all)
     .map(([userId, u]) => ({ userId, ...blankUser(), ...u }))
     .filter((u) => u[by] > 0)
@@ -323,7 +364,7 @@ async function leaderboard(count = 10, by = 'xp') {
 
 // Where a member stands: { position, total } (total = members with any of `by`), position null if they have none.
 async function standing(userId, by = 'xp') {
-  const values = Object.values(await users().all()).map((u) => u[by] ?? 0).filter((v) => v > 0);
+  const values = Object.values(await userStore().all()).map((u) => u[by] ?? 0).filter((v) => v > 0);
   const mine = (await getUser(userId))[by];
   return { position: mine > 0 ? values.filter((v) => v > mine).length + 1 : null, total: values.length };
 }
@@ -335,19 +376,10 @@ function loadSoulsEmoji(guild) {
   setSoulsEmoji(findEmoji(guild, 'souls').toString());
 }
 
-// The Shopkeeper's level-up lines (original, in his voice). {member} and {level} are filled in.
-const LEVEL_UP_LINES = [
-  "Look who's movin' up in the world! {member} just hit **level {level}**.",
-  "{member} made **level {level}**. Keep it up, kid, you're gonna need those Souls in my shop.",
-  "Well, would ya look at that. {member}'s at **level {level}** now. Drinks are on you.",
-  '{member} hit **level {level}**! I had money on ya the whole time. Mostly.',
-  "**Level {level}** for {member}. Don't let it go to your head, pal.",
-];
-
 // Posts a level-up in the configured channel (if any): a Shopkeeper line + Level / Earned.
 async function announceLevelUp(guild, userId, result) {
-  const { levelUpChannelId } = await getSettings(guild.id);
-  if (!levelUpChannelId || !result?.gained.length) return;
+  const { levelUpChannelId, levelUpsOn } = await getSettings(guild.id);
+  if (!levelUpChannelId || !levelUpsOn || !result?.gained.length) return;
   const channel = await guild.channels.fetch(levelUpChannelId).catch(() => null);
   if (!channel) return;
   const level = result.gained[result.gained.length - 1];
@@ -363,8 +395,11 @@ async function announceLevelUp(guild, userId, result) {
 
 module.exports = {
   announceLevelUp,
+  isIgnored,
   loadSoulsEmoji,
   MAX_LEVEL,
+  LEVEL_LIMIT,
+  maxLevel,
   URN_MAX_DAYS,
   URN_BASE, URN_PER_DAY, TRIVIA_BASE, TRIVIA_STEP, TRIVIA_DAILY, // read by /help (utils/help.js)
   BOOST_PRICE,

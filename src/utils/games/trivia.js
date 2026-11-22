@@ -112,13 +112,13 @@ const TYPES = {
     const choices = shuffle([hero, ...others(heroes(), hero, 3, rnd)], rnd);
     return {
       type: 'voice',
-      title: 'Whose voice line is this?',
+      title: 'Whose Voice Line Is This?',
       prompt: `"${pickRandom(hero.lines, rnd)}"`,
       hero,
       choices: choices.map((h) => ({ label: h.name, slug: h.slug })),
       answer: choices.indexOf(hero),
       menu: true, // hero questions use a dropdown
-      placeholder: 'Pick the hero',
+      placeholder: 'Pick the Hero',
     };
   },
   finish(rnd) {
@@ -136,13 +136,13 @@ const TYPES = {
     const choices = shuffle(endings, rnd);
     return {
       type: 'finish',
-      title: `Finish ${hero.name}'s voice line`,
+      title: `Finish ${hero.name}'s Voice Line`,
       prompt: `"${start.replace(/[.…]+$/, '')}..."`, // no "me......" when the line already trails off
       hero,
       choices: choices.map((e) => ({ label: `...${e}` })),
       answer: choices.indexOf(ending),
       menu: true,
-      placeholder: 'Pick the ending',
+      placeholder: 'Pick the Ending',
     };
   },
   ability(rnd) {
@@ -152,14 +152,14 @@ const TYPES = {
     const choices = shuffle([ability.name, ...others(all, ability.name, 3, rnd)], rnd);
     return {
       type: 'ability',
-      title: 'What is this ability called?',
+      title: 'What Is This Ability Called?',
       icon: ability.icon,
       hero,
       reveal: ability.name,
       choices: choices.map((label) => ({ label })),
       answer: choices.indexOf(ability.name),
       menu: true,
-      placeholder: 'Pick the ability',
+      placeholder: 'Pick the Ability',
     };
   },
   whose(rnd) {
@@ -168,23 +168,23 @@ const TYPES = {
     const choices = shuffle([hero, ...others(heroes(), hero, 3, rnd)], rnd);
     return {
       type: 'whose',
-      title: 'Whose ability is this?',
+      title: 'Whose Ability Is This?',
       icon: ability.icon,
       hero,
       reveal: ability.name,
       choices: choices.map((h) => ({ label: h.name, slug: h.slug })),
       answer: choices.indexOf(hero),
       menu: true,
-      placeholder: 'Pick the hero',
+      placeholder: 'Pick the Hero',
     };
   },
   cost(rnd) {
     const item = pickRandom(items(), rnd);
     return {
       type: 'cost',
-      title: `How many Souls does ${item.name} cost?`,
+      title: `How Many Souls Does ${item.name} Cost?`,
       art: item.icon,
-      reveal: `${fmt(item.cost)} Souls (Tier ${item.tier})`,
+      reveal: `${fmt(item.cost)} Souls, Tier ${item.tier}`,
       choices: COSTS.map((c) => ({ label: fmt(c) })),
       answer: COSTS.indexOf(item.cost),
     };
@@ -193,9 +193,9 @@ const TYPES = {
     const item = pickRandom(items(), rnd);
     return {
       type: 'tier',
-      title: `What tier is ${item.name}?`,
+      title: `What Tier Is ${item.name}?`,
       art: item.icon,
-      reveal: `Tier ${item.tier} (${fmt(item.cost)} souls)`,
+      reveal: `Tier ${item.tier}: ${fmt(item.cost)} Souls`,
       choices: [1, 2, 3, 4].map((t) => ({ label: `Tier ${t}` })),
       answer: item.tier - 1,
     };
@@ -214,7 +214,7 @@ const TYPES = {
     values.sort((a, b) => a - b);
     return {
       type: 'stat',
-      title: `Fill in the blank: ${item.name}`,
+      title: `Fill in the Blank: ${item.name}`,
       prompt: `**${stat.value < 0 ? '-' : stat.sign}??% ${stat.label}**`,
       art: item.icon,
       reveal: `${pct(stat)} ${stat.label}`,
@@ -225,13 +225,13 @@ const TYPES = {
   blur(rnd) {
     const item = pickRandom(items(), rnd);
     const sameSlot = items().filter((i) => i.slot === item.slot).map((i) => i.name); // the blurred colour gives the slot away anyway
-    return { type: 'blur', title: 'Which item is this?', art: item.icon, blur: true, reveal: item.name, ...itemMenu(item.name, sameSlot, [], rnd) };
+    return { type: 'blur', title: 'Which Item Is This?', art: item.icon, blur: true, reveal: item.name, ...itemMenu(item.name, sameSlot, [], rnd) };
   },
   name(rnd) {
     const item = pickRandom(items(), rnd);
     return {
       type: 'name',
-      title: 'Name this item',
+      title: 'Name This Item',
       prompt: 'Type its name.',
       footer: "Capitals and spaces don't matter",
       art: item.icon,
@@ -248,7 +248,7 @@ const TYPES = {
     const higher = items().filter((i) => i.tier > item.tier).map((i) => i.name);
     return {
       type: 'upgrade',
-      title: `What does ${item.name} upgrade into?`,
+      title: `What Does ${item.name} Upgrade Into?`,
       art: item.icon,
       reveal: into,
       also: also.join(' and '),
@@ -387,14 +387,14 @@ async function view(round, guild) {
   if (q.prompt) lines.push(q.type === 'finish' ? `${tag}${q.prompt}` : q.prompt);
   if (over) {
     const answer = q.choices[q.answer]?.label; // typed questions have no choices
-    const it = MODES.items.includes(q.type) ? `It's **${q.reveal}**.${q.also ? ` Additionally, it builds into ${q.also}.` : ''}` : q.type === 'ability' ? `It's **${answer}** (${tag}${q.hero.name}).` : q.type === 'whose' ? `It's ${tag}**${answer}**'s ${q.reveal}.` : q.type === 'finish' ? `It was **${answer}**` : `It was ${tag}**${answer}**!`;
+    const it = MODES.items.includes(q.type) ? `It's **${q.reveal}**.${q.also ? ` Additionally, it builds into ${q.also}.` : ''}` : q.type === 'ability' ? `It's **${answer}**, ${tag}${q.hero.name}.` : q.type === 'whose' ? `It's ${tag}**${answer}**'s ${q.reveal}.` : q.type === 'finish' ? `It was **${answer}**` : `It was ${tag}**${answer}**!`;
     lines.push(it);
     if (round.right) {
       const secs = ((round.guessedAt - round.startedAt) / 1000).toFixed(1);
       const paid = round.won ? `: ${soulsIcon()}**+${fmt(round.won)} Souls**.` : '. No Souls left today.';
-      lines.push(`<@${round.userId}> got it (${secs}s)${paid}`);
+      lines.push(`<@${round.userId}> got it in ${secs}s${paid}`);
     } else if (round.guess == null) lines.push(`Time's up, <@${round.userId}>.`);
-    else lines.push(`Wrong one, <@${round.userId}>${round.picked ? ` (you said **${escapeMarkdown(round.picked)}**)` : ''}.`);
+    else lines.push(`Wrong one, <@${round.userId}>${round.picked ? `. You said **${escapeMarkdown(round.picked)}**` : ''}.`);
   }
   lines.push(`Streak ${streakBar(round.streak)} **${round.streak}/${TRIVIA_MAX_STREAK}**`);
 
@@ -427,7 +427,7 @@ async function view(round, guild) {
   const components = [];
   if (q.menu && !over) {
     components.push(new ActionRowBuilder().addComponents(
-      new StringSelectMenuBuilder().setCustomId(`${BUTTON_ID}:${id}`).setPlaceholder(q.placeholder ?? 'Pick the item')
+      new StringSelectMenuBuilder().setCustomId(`${BUTTON_ID}:${id}`).setPlaceholder(q.placeholder ?? 'Pick the Item')
         .addOptions(q.choices.map((c, i) => ({ label: c.label, value: String(i), emoji: c.slug && heroEmoji(guild, c.slug) }))),
     ));
   }

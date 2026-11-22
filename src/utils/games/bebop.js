@@ -133,8 +133,8 @@ function view(id, game) {
   const rows = board(id, game);
   if (!game.done) {
     const lines = [safe ? `Safe! ${safe} tile${safe === 1 ? '' : 's'} cleared. Keep going, or cash out?` : `Bebop hid ${BOMBS} Sticky Bombs under ${TILES} tiles. Pick one.`];
-    const fields = [['Prize', safe ? prize : 'None yet'], ['Next Tile', prizeFor(game.bet, safe + 1)], ['Bet', game.bet]];
-    rows.push([[`${BUTTON_ID}:${id}:cash`, safe ? `Cash Out (${fmt(prize)})` : 'Cash Out', ButtonStyle.Success, { disabled: !safe }]]);
+    const fields = [['Prize', safe ? prize : 'None Yet'], ['Next Tile', prizeFor(game.bet, safe + 1)], ['Bet', game.bet]];
+    rows.push([[`${BUTTON_ID}:${id}:cash`, safe ? `Cash Out: ${fmt(prize)}` : 'Cash Out', ButtonStyle.Success, { disabled: !safe }]]);
     return gameMessage(HOST, { lines, rows, fields, footer: `"${pickRandom(safe ? SAFE_LINES : START_LINES)}"` });
   }
   rows.push([playAgainButton(AGAIN_ID, game.bet, game.userId)]);

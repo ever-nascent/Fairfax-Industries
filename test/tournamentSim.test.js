@@ -13,6 +13,9 @@ for (const format of ['single', 'double', 'robin']) {
       for (let m = P.readyIds(t.bracket)[0], guard = 0; m && guard++ < 200; m = P.readyIds(t.bracket)[0]) {
         P.bracketView(t); // never throws, never over Discord's limits
         assert.ok(P.bracketView(t).toJSON().fields?.length <= 23);
+        const { embeds, files } = P.bracketMessage(t); // elimination brackets come with a picture, Round Robin is the table alone
+        assert.strictEqual(files.length, format === 'robin' ? 0 : 1);
+        if (files.length) assert.ok(files[0].attachment[0] === 0xff && embeds[0].data.image.url === 'attachment://bracket.jpg');
         B.setResult(t.bracket, m, B.resolve(t.bracket)[m].a);
       }
       assert.ok(B.complete(t.bracket), `${format} ${count}`);

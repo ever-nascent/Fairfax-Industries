@@ -6,6 +6,7 @@ const { onChannelDeleted } = require('../utils/server/lfg');
 module.exports = {
   name: 'channelDelete',
   async execute(channel, client) {
-    await onChannelDeleted(client, channel.id).catch((e) => console.error('[lfg] channelDelete failed:', e));
+    await onChannelDeleted(client, channel.id)
+      .catch((error) => console.error('[lfg] channelDelete failed:', error));
   },
 };

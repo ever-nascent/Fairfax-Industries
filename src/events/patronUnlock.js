@@ -6,8 +6,9 @@ const { giveCitizen, isUnlocked } = require('../utils/server/memberRoles');
 
 module.exports = {
   name: 'guildMemberUpdate',
-  async execute(_old, member) {
+  async execute(_oldMember, member) {
     if (!isHomeGuild(member.guild.id) || !isUnlocked(member)) return;
-    await giveCitizen(member, 'Picked a Patron').catch((e) => console.error('[roles] Citizen role failed:', e.message));
+    await giveCitizen(member, 'Picked a Patron')
+      .catch((error) => console.error('[roles] Citizen role failed:', error.message));
   },
 };

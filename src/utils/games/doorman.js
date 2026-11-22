@@ -352,11 +352,11 @@ function pickView(id, game) {
     id,
     rooms: ROOMS.map((_, i) => ({ open: i === game.opened, mine: i === game.pick })),
     lines: ['Stay or Switch?'],
-    fields: [['Your Room', String(ROOMS[game.pick])], ['Opened', `${ROOMS[game.opened]} (Empty)`], ['Bet', game.bet]], // the buttons name the room to switch to
+    fields: [['Your Room', String(ROOMS[game.pick])], ['Opened', `${ROOMS[game.opened]}, Empty`], ['Bet', game.bet]], // the buttons name the room to switch to
     footer: `"${pickRandom(PICK_LINES)}"`,
     buttons: [
-      [`${BUTTON_ID}:${id}:stay`, `Stay (${ROOMS[game.pick]})`, ButtonStyle.Secondary],
-      [`${BUTTON_ID}:${id}:switch`, `Switch (${ROOMS[other]})`, ButtonStyle.Primary],
+      [`${BUTTON_ID}:${id}:stay`, `Stay: ${ROOMS[game.pick]}`, ButtonStyle.Secondary],
+      [`${BUTTON_ID}:${id}:switch`, `Switch: ${ROOMS[other]}`, ButtonStyle.Primary],
     ],
   });
 }
@@ -369,7 +369,7 @@ function resultView(id, game, final, won, balance) {
     rooms: ROOMS.map((_, i) => ({ open: true, prize: i === game.prize, mine: i === final })),
     lines: [won ? '**The Souls were in your room.**' : `**The Souls were in Room ${ROOMS[game.prize]}.**`],
     fields: [
-      ['Your Room', `${ROOMS[final]} (${final === game.pick ? 'Stayed' : 'Switched'})`],
+      ['Your Room', `${ROOMS[final]}, ${final === game.pick ? 'Stayed' : 'Switched'}`],
       ['Souls In', String(ROOMS[game.prize])],
       ...resultFields(game.bet, won ? winnings(game.bet) : 0, balance),
     ],

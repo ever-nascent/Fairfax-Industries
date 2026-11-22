@@ -6,8 +6,9 @@ const { menuReaction, SELF_PICKED } = require('../utils/server/reactionRoles');
 module.exports = {
   name: 'messageReactionRemove',
   async execute(reaction, user) {
-    const found = await menuReaction(reaction, user);
-    if (!found) return;
-    await found.member.roles.remove(found.roleId, SELF_PICKED).catch((error) => console.error('[reactionRoles] Failed to remove role:', error.message));
+    const menuPick = await menuReaction(reaction, user);
+    if (!menuPick) return;
+    await menuPick.member.roles.remove(menuPick.roleId, SELF_PICKED)
+      .catch((error) => console.error('[reactionRoles] Failed to remove role:', error.message));
   },
 };

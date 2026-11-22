@@ -101,7 +101,7 @@ const drawbackLine = ({ drawback, amount }) => `${DRAWBACKS[drawback].name} -${s
 // A corrupted item's whole block for an embed field: Bonuses, then Drawback (a field holds at most 1,024 characters).
 function corruptionBlock(corrupted) {
   const bonuses = bonusLines(corrupted.name);
-  return [`**Bonuses**`, ...(bonuses.length ? bonuses : ['None listed']), '', '**Drawback**', drawbackLine(corrupted)].join('\n').slice(0, 1024);
+  return [`**Bonuses**`, ...(bonuses.length ? bonuses : ['None Listed']), '', '**Drawback**', drawbackLine(corrupted)].join('\n').slice(0, 1024);
 }
 
 // Tests: use these labels instead of the file.

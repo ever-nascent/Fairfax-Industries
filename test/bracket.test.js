@@ -56,6 +56,17 @@ test('results: refused when the match is not ready or the team is not in it; a c
   assert.strictEqual(B.complete(b), false);
 });
 
+test('a correction drops the report, ping and Check-In of a later match that has a new team in it', () => {
+  const b = B.build('single', teams(4));
+  B.setResult(b, 'R1-1', 't1', [2, 1]);
+  B.setResult(b, 'R1-2', 't2', [2, 0]);
+  Object.assign(b.matches['R2-1'], { report: { by: 't2', score: [2, 0] }, pinged: true, flagged: true, checkedIn: { t1: true } });
+  const fixed = B.setResult(b, 'R1-1', 't4', [2, 1]);
+  assert.deepStrictEqual(fixed.moved, ['R2-1']);
+  for (const key of ['report', 'pinged', 'flagged', 'checkedIn']) assert.strictEqual(b.matches['R2-1'][key], undefined, key);
+  assert.deepStrictEqual(B.setResult(b, 'R1-2', 't2', [2, 1]).moved, [], 'the same winner again moves nobody');
+});
+
 test('double elimination: every size plays out; a team is out after two losses; the lower bracket winner reaches the Grand Final', () => {
   for (const n of [2, 3, 4, 5, 6, 7, 8, 9, 13, 16, 24, 32]) {
     const b = B.build('double', teams(n));

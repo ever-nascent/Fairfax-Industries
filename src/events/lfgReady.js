@@ -9,7 +9,9 @@ module.exports = {
   once: true,
   async execute(client) {
     const guild = ourGuild(client);
-    if (guild) await ensureInfrastructure(guild).catch((e) => console.error('[lfg] Setup failed:', e));
-    await reconcile(client).catch((e) => console.error('[lfg] Reconcile failed:', e));
+    if (guild) {
+      await ensureInfrastructure(guild).catch((error) => console.error('[lfg] Setup failed:', error));
+    }
+    await reconcile(client).catch((error) => console.error('[lfg] Reconcile failed:', error));
   },
 };

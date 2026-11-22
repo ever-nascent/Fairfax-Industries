@@ -1,101 +1,261 @@
-// /stream-config (Manage Server): this server's Twitch and TikTok go-live alerts: the channel, the streamer names, who gets pinged, the text under the title. A slash command. `data` is what Discord shows (name, description, options); `execute` runs when someone uses it.
+// /stream-config, for staff with Manage Server: this server's Twitch and TikTok go-live alerts:
+// the channel, the streamer names, who gets pinged, the text under the title. A slash command.
+// `data` is what Discord shows: name, description, options. `execute` runs when someone uses it.
 // The alerts: utils/server/streams.js.
-const { SlashCommandBuilder, PermissionFlagsBits, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, ChannelType } = require('discord.js');
+const {
+  SlashCommandBuilder,
+  PermissionFlagsBits,
+  MessageFlags,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+  ActionRowBuilder,
+  ChannelType,
+} = require('discord.js');
 const { requirePermission } = require('../../utils/permissions');
 const { replyEmbed, privateReply } = require('../../utils/embeds');
-const { PLATFORMS, getConfig, updateConfig, getDescription, setDescription, forgetStream, liveMessage } = require('../../utils/server/streams');
+const {
+  PLATFORMS,
+  NAME_OK,
+  getConfig,
+  updateConfig,
+  getDescription,
+  setDescription,
+  forgetStream,
+  liveMessage,
+} = require('../../utils/server/streams');
+const { preview, filled } = require('../../utils/preview');
 
-const NAME_OK = { twitch: /^\w{3,25}$/, tiktok: /^[\w.]{2,24}$/ };
+const PING_CHOICES = [
+  { name: 'Nobody',                value: 'none' },
+  { name: '@everyone',             value: 'everyone' },
+  { name: 'A Role: Pick It Below', value: 'role' },
+];
 
-// Made-up streams, so staff can see the alerts with their description without going live.
-const sample = (platform, login) => (platform === 'twitch'
-  ? { name: login, title: '(your stream title goes here)', url: `https://www.twitch.tv/${login}`, game: 'Deadlock' }
-  : { name: login, title: '(your stream title goes here)', url: `https://www.tiktok.com/@${login}/live` });
+// A made-up stream, so staff can see the alerts with their description without going live.
+function buildSampleStream(platform, login) {
+  if (platform === 'twitch') {
+    return {
+      name: login,
+      title: 'Your Stream Title Goes Here',
+      url: `https://www.twitch.tv/${login}`,
+      game: 'Deadlock',
+    };
+  }
+  return {
+    name: login,
+    title: 'Your Stream Title Goes Here',
+    url: `https://www.tiktok.com/@${login}/live`,
+  };
+}
 
-const pingText = (ping) => ({ everyone: '@everyone', here: '@here', none: 'nobody' }[ping] ?? `<@&${ping}>`);
+// Both platforms' alert embeds with this description, for made-up streams.
+async function buildAlertPreviews(guildId, description) {
+  const streamSettings = await getConfig(guildId);
+  return ['twitch', 'tiktok'].map((platform) => {
+    const sampleStream = buildSampleStream(platform, streamSettings[platform] ?? 'streamer');
+    return liveMessage(platform, sampleStream, description, streamSettings.ping).embeds[0];
+  });
+}
 
+// The pop-up's text box for the description, filled with the saved one.
+const buildDescriptionInput = (currentDescription) => filled(
+  new TextInputBuilder()
+    .setCustomId('text')
+    .setLabel('Description')
+    .setStyle(TextInputStyle.Paragraph)
+    .setRequired(false)
+    .setMaxLength(4000),
+  currentDescription,
+);
+
+// How a saved ping reads: a role mention, @everyone, or nobody.
+function pingText(ping) {
+  if (/^\d+$/.test(ping)) return `<@&${ping}>`;
+  if (ping === 'everyone') return '@everyone';
+  return 'nobody';
+}
+
+// Every go-live alert setting for this server, one per line.
 async function showText(guildId) {
-  const c = await getConfig(guildId);
+  const streamSettings = await getConfig(guildId);
+  const { channelId, twitch, tiktok, streamers } = streamSettings;
+  const twitchKeysNote = twitch && !PLATFORMS.twitch.enabled()
+    ? '. The Bot has no Twitch keys, so this stays off.'
+    : '';
+  const addedStreams = streamers
+    .map((streamer) => `${PLATFORMS[streamer.platform].label} ${streamer.login}`);
   return [
-    `**Alerts Channel:** ${c.channelId ? `<#${c.channelId}>` : 'Not set (nothing is posted)'}`,
-    `**Twitch:** ${c.twitch ?? 'Not set'}${c.twitch && !PLATFORMS.twitch.enabled() ? ' (the bot has no Twitch keys, so this stays off)' : ''}`,
-    `**TikTok:** ${c.tiktok ?? 'Not set'}`,
-    `**Ping:** ${pingText(c.ping)}`,
-    `**Description:** ${c.description || 'None'}`,
+    `**Alerts Channel:** ${channelId ? `<#${channelId}>` : 'Not Set'}`,
+    `**Twitch:** ${twitch ?? 'Not Set'}${twitchKeysNote}`,
+    `**TikTok:** ${tiktok ?? 'Not Set'}`,
+    `**Added Streams:** ${streamers.length ? addedStreams.join(', ') : 'None'}`,
+    `**Ping:** ${pingText(streamSettings.ping)}`,
+    `**Description:** ${streamSettings.description || 'None'}`,
   ].join('\n');
 }
+
+// /stream-config channel: where the alerts are posted.
+async function setAlertChannel(interaction) {
+  const channel = interaction.options.getChannel('channel');
+  await updateConfig(interaction.guildId, { channelId: channel.id });
+  return privateReply(interaction, `Go-live alerts are posted in ${channel}.`);
+}
+
+// /stream-config twitch or tiktok: checks the name and saves it. No name turns that platform's
+// alerts off.
+async function setWatchedStreamer(interaction, platform) {
+  const { guildId } = interaction;
+  const { label } = PLATFORMS[platform];
+  const name = (interaction.options.getString('name') ?? '').trim().replace(/^@/, '');
+  if (name && !NAME_OK[platform].test(name)) {
+    return privateReply(interaction, `**${name}** isn't a valid ${label} name.`);
+  }
+  if (name && PLATFORMS[platform].enabled()) {
+    // the account check is a web request
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    // verify throws for an account that does not exist
+    const isFound = await PLATFORMS[platform].verify(name).then(() => true, () => false);
+    if (!isFound) {
+      return privateReply(interaction, `I couldn't look up **${name}** on ${label}. Check the spelling.`);
+    }
+  }
+  await updateConfig(guildId, { [platform]: name || null });
+  await forgetStream(guildId, platform); // switching on mid-stream stays quiet
+  if (!name) return privateReply(interaction, `${label} alerts are off.`);
+  const keysNote = platform === 'twitch' && !PLATFORMS.twitch.enabled()
+    ? ' The Bot has no Twitch keys yet, so Twitch alerts stay off until its owner adds them.'
+    : '';
+  const { channelId } = await getConfig(guildId);
+  const channelNote = channelId
+    ? ''
+    : ' Set a channel with `/stream-config channel` so the alerts have somewhere to go.';
+  return privateReply(interaction, `Watching **${name}** on ${label}.${channelNote}${keysNote}`);
+}
+
+// /stream-config ping: who an alert pings.
+async function setPing(interaction) {
+  const pingChoice = interaction.options.getString('who');
+  const role = interaction.options.getRole('role');
+  const isRolePing = pingChoice === 'role';
+  if (isRolePing && !role) {
+    return privateReply(interaction, 'Pick the role in the **role** option.');
+  }
+  await updateConfig(interaction.guildId, { ping: isRolePing ? role.id : pingChoice });
+  return privateReply(interaction, `Alerts ping ${isRolePing ? role : pingText(pingChoice)}.`);
+}
+
+// /stream-config preview: the settings and both alerts as members will see them, with a button
+// to edit the description.
+async function showPreview(interaction) {
+  const { guildId } = interaction;
+  return preview(interaction, {
+    view: async () => {
+      const settingsEmbed = replyEmbed(await showText(guildId));
+      const alertEmbeds = await buildAlertPreviews(guildId, await getDescription(guildId));
+      return { embeds: [settingsEmbed, ...alertEmbeds] };
+    },
+    edits: [{
+      label: 'Edit Description',
+      title: 'Go-Live Alert Description',
+      inputs: async () => [buildDescriptionInput(await getDescription(guildId))],
+      apply: async (fields) => {
+        await setDescription(guildId, fields.text);
+        if (!fields.text) return 'Description removed.';
+        return 'Saved. The next go-live alerts look like the ones below.';
+      },
+    }],
+  });
+}
+
+// /stream-config description: asks for the text under the stream title in a pop-up, saves it,
+// then shows both alerts with it.
+async function editDescription(interaction) {
+  const { guildId } = interaction;
+  const modalId = `stream-config:${interaction.id}`;
+  const descriptionRow = new ActionRowBuilder()
+    .addComponents(buildDescriptionInput(await getDescription(guildId)));
+  await interaction.showModal(
+    new ModalBuilder()
+      .setCustomId(modalId)
+      .setTitle('Go-Live Alert Description')
+      .addComponents(descriptionRow),
+  );
+
+  const modalSubmit = await interaction.awaitModalSubmit({
+    filter: (submitted) => submitted.customId === modalId,
+    time: 15 * 60_000,
+  }).catch(() => null);
+  if (!modalSubmit) return; // closed or timed out
+  const description = modalSubmit.fields.getTextInputValue('text').trim();
+  await setDescription(guildId, description);
+  const noteEmbed = replyEmbed(description
+    ? 'Saved. The next go-live alerts look like this:'
+    : 'Description removed. The next go-live alerts look like this:');
+  const alertEmbeds = await buildAlertPreviews(guildId, description);
+  return modalSubmit.reply({ embeds: [noteEmbed, ...alertEmbeds], flags: MessageFlags.Ephemeral });
+}
+
+// twitch and tiktok go to setWatchedStreamer. Any other subcommand is description.
+const SUBCOMMANDS = {
+  channel: setAlertChannel,
+  ping: setPing,
+  preview: showPreview,
+};
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('stream-config')
-    .setDescription('Staff: set up the Twitch and TikTok go-live alerts')
+    .setDescription('Staff: set up the Twitch and TikTok go-live alerts.')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-    .addSubcommand((s) => s.setName('channel').setDescription('Where the alerts are posted')
-      .addChannelOption((o) => o.setName('channel').setDescription('Text channel').addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true)))
-    .addSubcommand((s) => s.setName('twitch').setDescription('The Twitch channel to watch (empty = stop)')
-      .addStringOption((o) => o.setName('name').setDescription('Twitch channel name').setMaxLength(25)))
-    .addSubcommand((s) => s.setName('tiktok').setDescription('The TikTok account to watch (empty = stop)')
-      .addStringOption((o) => o.setName('name').setDescription('TikTok name, without the @').setMaxLength(24)))
-    .addSubcommand((s) => s.setName('ping').setDescription('Who an alert pings')
-      .addStringOption((o) => o.setName('who').setDescription('Who to ping').setRequired(true).addChoices({ name: 'Everyone', value: 'everyone' }, { name: 'Here', value: 'here' }, { name: 'Nobody', value: 'none' }, { name: 'A Role (pick it below)', value: 'role' }))
-      .addRoleOption((o) => o.setName('role').setDescription('The role, when you chose A Role')))
-    .addSubcommand((s) => s.setName('description').setDescription('Edit the text shown under the stream title (empty = none)'))
-    .addSubcommand((s) => s.setName('show').setDescription('Show the current alert settings')),
+    .addSubcommand((subcommand) => subcommand
+      .setName('channel')
+      .setDescription('Where the alerts are posted.')
+      .addChannelOption((option) => option
+        .setName('channel')
+        .setDescription('Text channel')
+        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+        .setRequired(true)))
+    .addSubcommand((subcommand) => subcommand
+      .setName('twitch')
+      .setDescription('The Twitch channel to watch. Leave empty to stop.')
+      .addStringOption((option) => option
+        .setName('name')
+        .setDescription('Twitch channel name')
+        .setMaxLength(25)))
+    .addSubcommand((subcommand) => subcommand
+      .setName('tiktok')
+      .setDescription('The TikTok account to watch. Leave empty to stop.')
+      .addStringOption((option) => option
+        .setName('name')
+        .setDescription('TikTok name, without the @')
+        .setMaxLength(24)))
+    .addSubcommand((subcommand) => subcommand
+      .setName('ping')
+      .setDescription('Who an alert pings.')
+      .addStringOption((option) => option
+        .setName('who')
+        .setDescription('Who to ping')
+        .setRequired(true)
+        .addChoices(...PING_CHOICES))
+      .addRoleOption((option) => option
+        .setName('role')
+        .setDescription('The role, when you chose A Role')))
+    .addSubcommand((subcommand) => subcommand
+      .setName('description')
+      .setDescription('Edit the text shown under the stream title.'))
+    .addSubcommand((subcommand) => subcommand
+      .setName('preview')
+      .setDescription('See the settings and the go-live alert as members will, and edit its description.')),
 
   async execute(interaction) {
     if (!(await requirePermission(interaction, PermissionFlagsBits.ManageGuild))) return;
-    const guildId = interaction.guildId;
-    const sub = interaction.options.getSubcommand();
-
-    if (sub === 'channel') {
-      const channel = interaction.options.getChannel('channel');
-      await updateConfig(guildId, { channelId: channel.id });
-      return privateReply(interaction, `Go-live alerts are posted in ${channel}.`);
+    const subcommand = interaction.options.getSubcommand();
+    if (subcommand === 'twitch' || subcommand === 'tiktok') {
+      return setWatchedStreamer(interaction, subcommand);
     }
-
-    if (sub === 'twitch' || sub === 'tiktok') {
-      const name = (interaction.options.getString('name') ?? '').trim().replace(/^@/, '');
-      if (name && !NAME_OK[sub].test(name)) return privateReply(interaction, `**${name}** isn't a valid ${PLATFORMS[sub].label} name.`);
-      await updateConfig(guildId, { [sub]: name || null });
-      await forgetStream(guildId, sub); // switching on mid-stream stays quiet
-      const note = name && sub === 'twitch' && !PLATFORMS.twitch.enabled() ? ' The bot has no Twitch keys yet, so Twitch alerts stay off until its owner adds them.' : '';
-      return privateReply(interaction, name ? `Watching **${name}** on ${PLATFORMS[sub].label}.${(await getConfig(guildId)).channelId ? '' : ' Set a channel with `/stream-config channel` so the alerts have somewhere to go.'}${note}` : `${PLATFORMS[sub].label} alerts are off.`);
-    }
-
-    if (sub === 'ping') {
-      const who = interaction.options.getString('who');
-      const role = interaction.options.getRole('role');
-      if (who === 'role' && !role) return privateReply(interaction, 'Pick the role in the **role** option.');
-      await updateConfig(guildId, { ping: who === 'role' ? role.id : who });
-      return privateReply(interaction, `Alerts ping ${who === 'role' ? role : pingText(who)}.`);
-    }
-
-    if (sub === 'show') return privateReply(interaction, await showText(guildId));
-
-    // description
-    const modalId = `stream-config:${interaction.id}`;
-    const input = new TextInputBuilder()
-      .setCustomId('text')
-      .setLabel('Description (leave empty for none)')
-      .setStyle(TextInputStyle.Paragraph)
-      .setRequired(false)
-      .setMaxLength(4000);
-    const current = await getDescription(guildId);
-    if (current) input.setValue(current); // no pre-fill when there's nothing saved yet
-    await interaction.showModal(
-      new ModalBuilder().setCustomId(modalId).setTitle('Go-Live Alert Description').addComponents(new ActionRowBuilder().addComponents(input)),
-    );
-
-    const submit = await interaction.awaitModalSubmit({ filter: (i) => i.customId === modalId, time: 15 * 60_000 }).catch(() => null);
-    if (!submit) return; // closed or timed out
-    const text = submit.fields.getTextInputValue('text').trim();
-    await setDescription(guildId, text);
-    const c = await getConfig(guildId);
-    const previews = ['twitch', 'tiktok'].map((p) => liveMessage(p, sample(p, c[p] ?? 'streamer'), text, c.ping).embeds[0]);
-    return submit.reply({
-      embeds: [replyEmbed(text ? 'Saved. The next go-live alerts look like this:' : 'Description removed. The next go-live alerts look like this:'), ...previews],
-      flags: MessageFlags.Ephemeral,
-    });
+    const runSubcommand = SUBCOMMANDS[subcommand] ?? editDescription;
+    return runSubcommand(interaction);
   },
 };
 

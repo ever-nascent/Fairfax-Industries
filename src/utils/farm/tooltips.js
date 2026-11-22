@@ -47,4 +47,4 @@ const HIDDEN = new Set(['Eternal Gift:BuffFrequency']); // the game's number, no
 // card -> [{ type, text (raw, with the game's markup), stats: ['+20% Weapon Damage within Range',...] }]; [] when the file has nothing for it.
 const sections = (card) => (read()[card?.Name] ?? []).map((s) => ({ type: s.type, text: s.text, stats: s.stats.filter((st) => !HIDDEN.has(`${card.Name}:${st.key}`)).map((st) => statText(st, card)).filter(Boolean) }));
 
-module.exports = { FILE, fromApi, save, sections, setTooltips: (d) => { data = d; } };
+module.exports = { FILE, fromApi, save, sections };

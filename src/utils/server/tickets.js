@@ -68,27 +68,55 @@ const isStaff = (settings, member, perms, panel) => isAdmin(settings, member, pe
 // A blacklisted member, or one holding a blacklisted role.
 const isBlacklisted = (settings, member) => settings.blacklist.includes(member.id) || hasRole(member, settings.blacklist);
 
+// /ticket-config setup and /setup: the Ticket Admin and Ticket Support roles, a staff-only transcripts channel and a Tickets category.
+async function setupStaff(guild) {
+  const reason = 'Ticket setup';
+  const admin = await guild.roles.create({ name: 'Ticket Admin', mentionable: false, reason });
+  const support = await guild.roles.create({ name: 'Ticket Support', mentionable: false, reason });
+  const hidden = [{ id: guild.id, deny: [P.ViewChannel] }, ...[admin.id, support.id, guild.client.user.id].map((id) => ({ id, allow: [P.ViewChannel, P.SendMessages] }))];
+  const transcripts = await guild.channels.create({ name: 'ticket-transcripts', type: ChannelType.GuildText, permissionOverwrites: hidden, reason });
+  const category = await guild.channels.create({ name: 'Tickets', type: ChannelType.GuildCategory, reason });
+  await saveSettings(guild.id, (s) => ({ ...s, adminRoles: [...s.adminRoles, admin.id], supportRoles: [...s.supportRoles, support.id], transcriptChannelId: transcripts.id, categoryId: category.id }));
+  return { admin, support, transcripts, category };
+}
+
 // ---------- panels ----------
 
 async function createPanel(guildId, input) {
   const panel = { id: shortId(), guildId, name: input.name, channelId: input.channelId, categoryId: input.categoryId ?? null, supportRoles: input.supportRoles ?? [],
-    form: [], thread: Boolean(input.thread), welcome: input.welcome ?? null, label: input.label ?? 'Open A Ticket', messageId: null };
+    form: [], thread: Boolean(input.thread), welcome: input.welcome ?? null, label: input.label ?? 'Open a Ticket', messageId: null };
   await panelsStore().set(panel.id, panel);
   return panel;
 }
 const getPanel = (id) => panelsStore().get(id);
 const guildPanels = async (guildId) => Object.values(await panelsStore().all()).filter((p) => p.guildId === guildId);
 
-// The embed with the button members press.
-const panelMessage = (panel) => ({
-  embeds: [new EmbedBuilder().setColor(BRAND_COLOR).setTitle(panel.name).setDescription(panel.welcome ?? 'Press the button to open a ticket. Staff will answer you there.')],
-  components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`${OPEN_ID}:${panel.id}`).setLabel(panel.label).setStyle(ButtonStyle.Primary))],
+// The embed with the button members press (his design, Nov 18): the server, one line, three plain facts.
+const panelMessage = (panel, guild) => ({
+  embeds: [new EmbedBuilder().setColor(BRAND_COLOR).setAuthor({ name: guild.name, iconURL: guild.iconURL() ?? undefined }).setTitle(panel.name)
+    .setDescription(panel.welcome ?? `Need help? Press **${panel.label}** to speak with a Staff member.`)
+    .addFields(
+      { name: 'Visible To', value: 'You and Staff', inline: true },
+      { name: 'Limit', value: `**${MAX_PER_PANEL}** Open Ticket${MAX_PER_PANEL === 1 ? '' : 's'}`, inline: true },
+      { name: 'Transcript', value: 'Sent When Closed', inline: true },
+    )
+    .setFooter({ text: `${guild.name} Support` })],
+  components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`${OPEN_ID}:${panel.id}`).setLabel(panel.label).setEmoji('📩').setStyle(ButtonStyle.Primary))],
 });
+
+// At startup: redraws every posted panel in place, so a new design reaches panels made before it. A gone message is skipped.
+async function refreshPanels(client) {
+  for (const panel of Object.values(await panelsStore().all())) {
+    const guild = client.guilds.cache.get(panel.guildId);
+    if (!guild || !panel.messageId) continue;
+    await guild.channels.fetch(panel.channelId).then((c) => c.messages.edit(panel.messageId, panelMessage(panel, guild))).catch(() => null);
+  }
+}
 
 // Posts the panel and remembers its message. Throws if the bot can't post there.
 async function postPanel(guild, panel) {
   const channel = await guild.channels.fetch(panel.channelId);
-  const message = await channel.send(panelMessage(panel));
+  const message = await channel.send(panelMessage(panel, guild));
   await panelsStore().update(panel.id, (p) => ({ ...p, messageId: message.id }));
   return message;
 }
@@ -104,6 +132,27 @@ async function deletePanel(guild, panelId) {
 // ---------- a ticket ----------
 
 const channelName = (number) => `ticket-${String(number).padStart(4, '0')}`;
+
+// The fields of a ticket's first message. Status and Claimed By follow claiming (thread tickets have none).
+const WAIT_TIP = 'Please provide any additional details such as Screenshots, Video, or other types of evidence.';
+const introFields = (ticket) => [
+  { name: 'Opened By', value: `<@${ticket.openerId}>`, inline: true },
+  { name: 'Ticket', value: `**#${String(ticket.number).padStart(4, '0')}**`, inline: true },
+  { name: 'Opened', value: `<t:${Math.floor(ticket.createdAt / 1000)}:R>`, inline: true },
+  ...(ticket.thread ? [] : [
+    { name: 'Status', value: ticket.claimedBy ? 'Claimed' : 'Waiting for Staff', inline: true },
+    { name: 'Claimed By', value: ticket.claimedBy ? `<@${ticket.claimedBy}>` : 'Nobody Yet', inline: true },
+  ]),
+  { name: 'While You Wait', value: WAIT_TIP },
+];
+
+// Brings a ticket's first message up to date with its record (claimed or not). Tickets opened before Nov 18 have no introId.
+async function refreshIntro(channel, ticket) {
+  if (!ticket.introId) return;
+  const message = await channel.messages.fetch(ticket.introId).catch(() => null);
+  if (!message?.embeds[0]) return;
+  await message.edit({ embeds: [EmbedBuilder.from(message.embeds[0]).setFields(introFields(ticket))], components: [ticketButtons(channel.id, Boolean(ticket.claimedBy), ticket.thread)] }).catch(() => null);
+}
 const getTicket = (channelId) => ticketsStore().get(channelId);
 const openTickets = async (guildId) => Object.values(await ticketsStore().all()).filter((t) => t.guildId === guildId && !t.closed); // a closed thread ticket is kept for /ticket reopen
 
@@ -182,9 +231,15 @@ async function openTicket(guild, member, panel, answers = []) {
     });
   }
   const ticket = { id: channel.id, guildId: guild.id, number, panelId: panel.id, openerId: member.id, claimedBy: null, users: [], thread: Boolean(panel.thread), createdAt: Date.now(), lastMessageAt: Date.now(), firstResponseAt: null };
-  await ticketsStore().set(channel.id, ticket);
   const welcome = panel.welcome ? `${panel.welcome}\n\n` : '';
-  await channel.send({ content: [`${member}`, ...pings].join(' '), embeds: [new EmbedBuilder().setColor(BRAND_COLOR).setTitle(panel.name).setDescription(`${welcome}Staff will be with you soon. Tell them what you need.`)], components: [ticketButtons(channel.id, false, ticket.thread)] });
+  const intro = await channel.send({
+    content: [`${member}`, ...pings].join(' '),
+    embeds: [new EmbedBuilder().setColor(BRAND_COLOR).setAuthor({ name: `${member.displayName} Opened a Ticket`, iconURL: member.displayAvatarURL() }).setTitle(panel.name)
+      .setDescription(`${welcome}Staff will be with you soon.`).addFields(introFields(ticket)).setFooter({ text: "Press Close when you're done" })],
+    components: [ticketButtons(channel.id, false, ticket.thread)],
+  });
+  ticket.introId = intro.id;
+  await ticketsStore().set(channel.id, ticket);
   if (answers.length) await channel.send({ embeds: [new EmbedBuilder().setColor(BRAND_COLOR).setTitle('Form').addFields(answers.map(({ q, a }) => ({ name: q, value: a.slice(0, 1024) })))] });
   return { ok: true, channel };
 }
@@ -207,6 +262,7 @@ async function applyAccess(guild, channel, ticket) {
   const claimer = ticket.claimedBy ? await guild.members.fetch(ticket.claimedBy).catch(() => null) : null;
   const claimerRoleIds = claimer ? roleIds.filter((id) => claimer.roles.cache.has(id)) : [];
   await channel.permissionOverwrites.set(overwrites({ guildId: guild.id, botId: guild.client.user.id, openerId: ticket.openerId, userIds: ticket.users, roleIds, claimedBy: ticket.claimedBy, claimerRoleIds }));
+  await refreshIntro(channel, ticket);
 }
 
 const changeTicket = (channelId, fn) => ticketsStore().update(channelId, (t) => (t ? fn(t) : t));
@@ -221,7 +277,7 @@ async function closeTicket(guild, channel, ticket, by, reason) {
     { name: 'Closed By', value: `${by}`, inline: true },
     { name: 'Claimed By', value: ticket.claimedBy ? `<@${ticket.claimedBy}>` : 'Nobody', inline: true },
     { name: 'Messages', value: String(count), inline: true },
-    { name: 'Reason', value: (reason ?? 'None given').slice(0, 1024) },
+    { name: 'Reason', value: (reason ?? 'None Given').slice(0, 1024) },
   );
   const log = settings.transcriptChannelId ? await guild.channels.fetch(settings.transcriptChannelId).catch(() => null) : null;
   if (log) await log.send({ embeds: [summary], files: [file()] }).catch((e) => console.error('[tickets] Transcript post failed:', e));
@@ -300,7 +356,7 @@ async function tellFeedback(client, feedback, text) {
 }
 
 const commentModal = (guildId, number) => new ModalBuilder().setCustomId(`${FEEDBACKC_ID}:${guildId}:${number}`).setTitle('Your Feedback').addComponents(
-  new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('comment').setLabel('Anything else? (Optional)').setStyle(TextInputStyle.Paragraph).setMaxLength(1000).setRequired(false)),
+  new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('comment').setLabel('Anything Else?').setStyle(TextInputStyle.Paragraph).setMaxLength(1000).setRequired(false)),
 );
 
 // ---------- tags ----------
@@ -345,7 +401,7 @@ function duration(ms) {
   const h = Math.floor(m / 60);
   return h < 48 ? `**${h}** h **${m % 60}** min` : `**${Math.floor(h / 24)}** d **${h % 24}** h`;
 }
-const stars = (ratings) => (ratings.length ? `**${avg(ratings).toFixed(1)}** out of **5** (**${ratings.length}** ratings)` : 'None');
+const stars = (ratings) => (ratings.length ? `**${avg(ratings).toFixed(1)}** out of **5** from **${ratings.length}** ratings` : 'None');
 
 // A server's numbers from its closed tickets (`history`), their ratings and the tickets open now.
 function serverStats(history, feedback, open) {
@@ -461,7 +517,7 @@ module.exports = {
   TAGSET_ID, TAG_ID, getTag, guildTags, saveTag, deleteTag, duration, stars, serverStats, userStats, statsData,
   FEEDBACK_ID, FEEDBACKC_ID, saveFeedback, tellFeedback, commentModal, autocloseWhy, noteActivity, closeForLeaver,
   OPEN_ID, CLOSE_ID, CLAIM_ID, WHY_NOT,
-  getSettings, saveSettings, toggleIn, isAdmin, isStaff, isBlacklisted,
-  createPanel, getPanel, guildPanels, panelMessage, postPanel, deletePanel,
+  getSettings, saveSettings, setupStaff, toggleIn, isAdmin, isStaff, isBlacklisted,
+  createPanel, getPanel, guildPanels, panelMessage, refreshPanels, postPanel, deletePanel, introFields,
   channelName, getTicket, openTickets, overwrites, ticketButtons, openTicket, applyAccess, changeTicket, closeTicket,
 };

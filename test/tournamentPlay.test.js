@@ -10,7 +10,6 @@ const B = require('../src/utils/server/bracket');
 const routes = require('../src/components/tournament');
 const tournamentCmd = require('../src/commands/general/tournament');
 const teamCmd = require('../src/commands/general/team');
-const scrimCmd = require('../src/commands/general/scrim');
 
 const HOUR = 3_600_000;
 const route = (label) => routes.find((r) => r.label === label);
@@ -33,7 +32,7 @@ function fakeGuild(id) {
   };
   const guild = {
     id, name: 'Test Server', log, dms, channel, emojis: { cache: { find: () => undefined } },
-    client: { users: { fetch: async (uid) => ({ id: uid, send: async (text) => dms.push([uid, text]) }) } },
+    client: { users: { fetch: async (uid) => ({ id: uid, send: async (text) => dms.push([uid, bodyOf(text)]) }) } },
     roles: { everyone: { id }, cache: new Map(), create: async (o) => { const r = { id: `role${++n}`, name: o.name, delete: async () => { log.push(`delete ${r.id}`); guild.roles.cache.delete(r.id); } }; guild.roles.cache.set(r.id, r); return r; } },
     members: { me: { id: 'bot' }, addRole: async ({ user, role }) => log.push(`give ${role} ${user}`), removeRole: async ({ user, role }) => log.push(`take ${role} ${user}`) },
     channels: { cache: new Map(), create: async (o) => Object.assign(channel(`chan${++n}`, o.name), { children: { cache: new Map() } }) },
@@ -63,7 +62,8 @@ function act(guild, userId, { customId, fields = {}, sub, options = {}, organize
   return i;
 }
 const said = (i) => { const p = i.out.at(-1); const e = p.embeds?.[0]?.toJSON?.(); return e ? e.description ?? e.title : p.content ?? JSON.stringify(p); };
-const texts = (channel) => channel.sent.map((p) => p.content ?? '').join('\n');
+function bodyOf(p) { return typeof p === 'string' ? p : [p.content, ...(p.embeds ?? []).map((e) => (e.toJSON?.() ?? e).description)].filter(Boolean).join('\n'); }
+const texts = (channel) => channel.sent.map(bodyOf).join('\n');
 
 // A tournament in `guild` with one-player teams named after their Captains. approve: every Captain is verified.
 async function setup(guild, captains, { change = {}, approve = true } = {}) {
@@ -75,7 +75,7 @@ async function setup(guild, captains, { change = {}, approve = true } = {}) {
     const { team } = await T.addTeam(id, { name: `Team ${cap}`, captainId: cap }, now + i);
     await T.editTeam(id, team.id, (saved) => {
       Object.assign(saved, { roleId: `role-${cap}`, seed: i + 1 });
-      if (approve) Object.assign(saved.members[cap], { status: 'approved', verification: { steamId: `s-${cap}`, badge: 100 - i } });
+      if (approve) Object.assign(saved.members[cap], { status: 'approved', verification: { steamId: `s-${cap}`, badge: 106 - i } });
     });
   }
   return id;
@@ -84,17 +84,20 @@ const teamId = async (id, cap) => T.teamOf(await T.getTournament(id), cap).id;
 
 // ---------- step 3 ----------
 
-const XML = (id, privacy = 'public') => `<?xml version="1.0"?><profile>\n<steamID64>${id}</steamID64>\n<steamID><![CDATA[Night [Owl]]]></steamID>\n<privacyState>${privacy}</privacyState></profile>`;
-function fakeFetch({ privacy = 'public', games = { game_count: 1, games: [{ playtime_forever: 60 * 812 }] }, rank = { rank: 8, subrank: 4, badge: 84 }, missing = false, apiDown = false } = {}) {
+const SUMMARIES = (id, privacy = 'public') => ({
+  response: { players: [{ steamid: id, personaname: 'Night [Owl]', communityvisibilitystate: privacy === 'public' ? 3 : 1 }] },
+});
+function fakeFetch({ privacy = 'public', games = { game_count: 1, games: [{ playtime_forever: 60 * 812 }] }, rank = { rank: 8, subrank: 4, badge: 84 }, missing = false, apiDown = false, flaky = false, stats = null } = {}) {
   const calls = [];
   const fetcher = async (url) => {
     calls.push(url);
     const body = (data) => ({ ok: true, json: async () => data, text: async () => data });
-    if (url.includes('steamcommunity.com')) return body(missing ? '<response><error>The specified profile could not be found.</error></response>' : XML('76561198346079732', privacy));
+    if (url.includes('ResolveVanityURL')) return body({ response: missing ? { success: 42 } : { success: 1, steamid: '76561198346079732' } });
+    if (url.includes('GetPlayerSummaries')) return body(SUMMARIES('76561198346079732', privacy));
     if (url.includes('GetOwnedGames')) return body({ response: games });
-    if (apiDown) return { ok: false, status: 503 };
-    if (url.includes('/players/rank')) return body([rank]);
-    if (url.includes('/hero-stats')) return body([{ hero_id: 13, matches_played: 40, wins: 22 }, { hero_id: 6, matches_played: 100, wins: 55 }, { hero_id: 999, matches_played: 1, wins: 0 }]);
+    if (apiDown || (flaky && calls.filter((c) => c === url).length === 1)) return { ok: false, status: 503 };
+    if (url.includes('/players/rank')) return body(rank ? [rank] : []);
+    if (url.includes('/players/hero-stats')) return body(stats ?? [{ hero_id: 13, matches_played: 40, wins: 22 }, { hero_id: 6, matches_played: 100, wins: 55 }, { hero_id: 999, matches_played: 1, wins: 0 }]);
     if (url.includes('/assets/heroes')) return body([{ id: 13, name: 'Haze' }, { id: 6, name: 'Abrams' }]);
     throw new Error(`unexpected ${url}`);
   };
@@ -113,24 +116,61 @@ test('verification lookups: the link, hours, rank, heroes; private profiles, no 
   assert.deepStrictEqual([r.steamId, r.accountId, r.name, r.public, r.hours, r.hoursWhy], ['76561198346079732', '385814004', 'Night [Owl]', true, 812, null]);
   assert.deepStrictEqual([r.rank, r.subrank, r.badge, r.matches, r.wins], ['Oracle', 4, 84, 141, 77]);
   assert.deepStrictEqual(r.heroes.map((h) => [h.name, h.matches]), [['Abrams', 100], ['Haze', 40], ['Hero 999', 1]], 'most played first');
-  assert.ok(fetcher.calls[0].startsWith('https://steamcommunity.com/id/nightowl/'));
+  assert.ok(fetcher.calls[0].includes('ResolveVanityURL') && fetcher.calls[0].includes('vanityurl=nightowl'));
+  assert.ok(fetcher.calls.every((url) => !url.includes('steamcommunity.com')), 'the community pages are never called');
   assert.deepStrictEqual(V.flagsOf({ minRank: null, maxRank: null }, r), []);
-  assert.strictEqual(V.flagsOf({ maxRank: 'Emissary' }, r)[0], 'Rank is above the limit (Emissary).');
-  assert.strictEqual(V.flagsOf({ minRank: 'Phantom' }, r)[0], 'Rank is below the limit (Phantom).');
-  assert.ok(V.flagsOf({}, r, 'u9')[0].includes('<@u9> already verified with this Steam account'));
+  assert.strictEqual(V.flagsOf({ maxRank: 'Emissary' }, r)[0], 'Rank Is Above The Limit: Emissary.');
+  assert.strictEqual(V.flagsOf({ minRank: 'Phantom' }, r)[0], 'Rank Is Below The Limit: Phantom.');
+  assert.ok(V.flagsOf({}, r, 'u9')[0].includes('<@u9> Already Verified With This Steam Account'));
 
   const hidden = await V.lookup({ id: '76561198346079732' }, { fetcher: fakeFetch({ privacy: 'private', games: {}, rank: { rank: 0 } }), key: 'SECRET' });
-  assert.deepStrictEqual([hidden.public, hidden.hours, hidden.hoursWhy, hidden.rank], [false, null, 'private', null]);
-  assert.deepStrictEqual(V.flagsOf({}, hidden), ['The Steam profile is private.', 'Deadlock hours are hidden. Their game details are private.', 'No rank found for this account.']);
-  const noGame = await V.lookup({ id: '76561198346079732' }, { fetcher: fakeFetch({ games: { game_count: 0 } }), key: 'SECRET' });
-  assert.strictEqual(noGame.hours, 0, 'a public library without Deadlock is 0 hours');
-  const noKey = await V.lookup({ id: '76561198346079732' }, { fetcher: fakeFetch(), key: '' });
-  assert.strictEqual(noKey.hoursWhy, 'noKey');
-  assert.ok(V.flagsOf({}, noKey)[0].includes('No Steam key'));
+  assert.deepStrictEqual([hidden.public, hidden.hours, hidden.hoursWhy, hidden.rank], [false, null, 'private', 'Obscurus']);
+  assert.deepStrictEqual(V.flagsOf({}, hidden), ['The Steam Profile Is Private.', 'Deadlock Hours Are Hidden. Their Game Details Are Private.']);
+  const noAccount = await V.lookup({ id: '76561198346079732' }, { fetcher: fakeFetch({ rank: null }), key: 'SECRET' });
+  assert.strictEqual(noAccount.rank, null, 'no account data is not the same as Unranked');
+  assert.ok(V.flagsOf({}, noAccount).includes('No Rank Found For This Account.'));
+  assert.deepStrictEqual([V.averageBadge([86, 91]), V.averageBadge([119, 119]), V.averageBadge([81, 82]), V.averageBadge([])], [91, 116, 82, null], 'averages round up and stop at the top division');
+  assert.strictEqual(V.badgeText(null, 89), V.badgeText(null, 86), 'a division above 6 is held to 6');
+  const noGame = await V.lookup({ id: '76561198346079732' }, { fetcher: fakeFetch({ games: { game_count: 0 }, stats: [] }), key: 'SECRET' });
+  assert.strictEqual(noGame.hours, 0, 'a public library without Deadlock, and no matches, is 0 hours');
+  // 0 hours with matches played: Steam hides the playtime (or Deadlock is a private game), so it reads Hidden, not 0
+  for (const games of [{ game_count: 0 }, { game_count: 1, games: [{ playtime_forever: 0 }] }]) {
+    const hid = await V.lookup({ id: '76561198346079732' }, { fetcher: fakeFetch({ games }), key: 'SECRET' });
+    assert.deepStrictEqual([hid.hours, hid.hoursWhy, hid.matches], [null, 'hidden', 141]);
+    assert.deepStrictEqual(V.flagsOf({}, hid), ['Deadlock Hours Are Hidden. Their Playtime Is Private On Steam.']);
+    assert.strictEqual(V.reviewView(null, { name: 'Cup' }, { name: 'Owls', captainId: 'c', members: {} }, 'u1', hid, []).embeds[0].data.fields[1].value, 'Hidden');
+  }
+  const noKeyFetcher = fakeFetch();
+  await assert.rejects(V.lookup({ id: '76561198346079732' }, { fetcher: noKeyFetcher, key: '' }), /STEAM_API_KEY/);
+  assert.strictEqual(noKeyFetcher.calls.length, 0, 'no key means nothing is sent');
   const down = await V.lookup({ id: '76561198346079732' }, { fetcher: fakeFetch({ apiDown: true }), key: 'SECRET' });
   assert.deepStrictEqual(down.failed, ['rank', 'hero stats']);
   assert.strictEqual(V.flagsOf({}, down).length, 2, 'a failed lookup is flagged, not called "no rank"');
+  const flaky = await V.lookup({ id: '76561198346079732' }, { fetcher: fakeFetch({ flaky: true }), key: 'SECRET' });
+  assert.deepStrictEqual([flaky.failed, flaky.rank, flaky.matches], [[], 'Oracle', 141], 'one failed deadlock-api call is tried again');
   assert.strictEqual(await V.lookup({ vanity: 'nobody' }, { fetcher: fakeFetch({ missing: true }), key: 'SECRET' }), null);
+});
+
+test('rate limits: a 429 pauses Steam without more requests, and lookups are capped per minute', async () => {
+  V.resetRateLimits();
+  let requestsSent = 0;
+  const limitedFetcher = async () => {
+    requestsSent += 1;
+    return { ok: false, status: 429, headers: { get: () => null } };
+  };
+  await assert.rejects(V.lookup({ id: '76561198346079732' }, { fetcher: limitedFetcher, key: 'SECRET' }), /429/);
+  assert.strictEqual(requestsSent, 1, 'a 429 is not retried');
+  assert.ok(V.steamPauseMs() > 0);
+  assert.match(V.steamBusyMessage(), /Steam is limiting the bot right now\. Try again in \*\*10\*\* minutes\./);
+  await assert.rejects(V.lookup({ id: '76561198346079732' }, { fetcher: limitedFetcher, key: 'SECRET' }), /paused/);
+  assert.strictEqual(requestsSent, 1, 'nothing is sent while paused');
+
+  V.resetRateLimits();
+  const now = Date.now();
+  for (let lookupNumber = 0; lookupNumber < 10; lookupNumber++) assert.strictEqual(V.steamBusyMessage(now), null);
+  assert.match(V.steamBusyMessage(now), /A lot of players are verifying right now/);
+  assert.strictEqual(V.steamBusyMessage(now + 61_000), null, 'a slot opens after a minute');
+  V.resetRateLimits();
 });
 
 const report = (steamId = 's1', extra = {}) => ({ steamId, accountId: '1', name: 'Owl', url: 'https://steamcommunity.com/profiles/1', public: true, hours: 500, hoursWhy: null, rank: 'Oracle', subrank: 2, badge: 82, matches: 200, wins: 110, heroes: [{ name: 'Haze', matches: 80, wins: 50 }], failed: [], ...extra });
@@ -150,16 +190,23 @@ test('the review: posted for staff, Approve gives the role, Needs Investigation 
   const field = (name) => embed.fields.find((f) => f.name === name)?.value;
   assert.deepStrictEqual([field('Deadlock Hours'), field('Rank'), field('Matches'), field('Win Rate'), field('Main')], ['**500**', 'Oracle 2', '**200**', '**55%**', 'Haze']);
   assert.ok(field('Most Played Heroes').includes('Haze: **80** Matches, **63%** Win Rate'));
-  assert.ok(field('Flags').includes('above the limit') && embed.description.includes('Captain'));
+  assert.ok(field('Flags').includes('Above The Limit') && embed.description.includes('Captain'));
   assert.deepStrictEqual(review.sent[0].components[0].toJSON().components.map((b) => b.label), ['Approve', 'Deny', 'Needs Investigation']);
   assert.strictEqual((await P.submitVerification(guild, await t(), 'zz', report())).reason, 'notOnTeam');
 
   // The same Steam account on a second player is flagged. Sending again replaces the old review.
   const dupe = await P.submitVerification(guild, await t(), 'p1', report('s1'));
-  assert.ok(dupe.flags.some((f) => f.includes('<@cap> already verified')));
+  assert.ok(dupe.flags.some((f) => f.includes('<@cap> Already Verified')));
   const first = (await t()).teams[team].members.p1.verification.messageId;
   await P.submitVerification(guild, await t(), 'p1', report('s2'));
   assert.ok(guild.log.includes(`delete ${first}`), 'the old review is deleted');
+  // A lookup that partly failed gets Retry. A new lookup replaces it and the button goes.
+  await P.submitVerification(guild, await t(), 'p1', report('s2', { failed: ['rank'] }));
+  const labels = (payload) => payload.components[0].toJSON().components.map((b) => b.label);
+  assert.ok(labels(review.sent.at(-1)).includes('Retry'));
+  const redone = await P.refreshVerification(id, team, 'p1', report('s2'));
+  assert.deepStrictEqual(redone.member.verification.report.failed, []);
+  assert.ok(!labels(P.reviewAfter(guild, redone.t, redone.team, 'p1', redone.member)).includes('Retry'));
 
   const reviewId = (user, answer) => `${V.REVIEW_ID}:${id}:${team}:${user}:${answer}`;
   const member = act(guild, 'cap', { customId: reviewId('cap', 'a') });
@@ -217,8 +264,9 @@ test('the bracket: needs closed sign-ups and 2 ready teams; unready teams are le
   const id = await setup(guild, ['a', 'b', 'c', 'd']);
   await T.editTeam(id, await teamId(id, 'd'), (team) => { team.members.d.status = 'pending'; });
   assert.strictEqual((await P.start(id)).reason, 'open');
-  const view = P.teamsView(await T.getTournament(id)).toJSON().description;
-  assert.ok(view.includes('Team a (<@a>): Ready, Seed **1**') && view.includes('Team d (<@d>): **1** not verified'));
+  const fields = P.teamsView(await T.getTournament(id)).toJSON().fields;
+  const field = (name) => fields.find((f) => f.name.endsWith(name)).value;
+  assert.ok(field('Team a').includes('Status: Ready, Seed **1**') && field('Team d').includes('Status: Not Ready') && field('Team d').includes('Verified: **0** of **1**'));
   assert.ok((await P.closeNow(id)).ok);
   assert.strictEqual((await P.closeNow(id)).reason, 'closed');
   assert.strictEqual((await T.addTeam(id, { name: 'Late', captainId: 'z' })).reason, 'closed');
@@ -237,6 +285,9 @@ test('the bracket: needs closed sign-ups and 2 ready teams; unready teams are le
   const teams = Object.values(t.teams).slice(0, 3);
   assert.deepStrictEqual(P.seedTeams({ ...t, seeding: 'rank' }, teams).map((x) => t.teams[x].name), ['Team a', 'Team b', 'Team c'], 'highest average badge first');
   assert.deepStrictEqual(P.seedTeams({ ...t, seeding: 'random' }, teams, () => 0).length, 3);
+  const withRolePlayer = structuredClone(teams);
+  withRolePlayer[0].members.role = { sub: false, status: 'approved', verifiedByRole: true }; // no lookup, so no rank
+  assert.deepStrictEqual(P.seedTeams({ ...t, seeding: 'rank' }, withRolePlayer).map((x) => t.teams[x].name), ['Team a', 'Team b', 'Team c'], 'a Verified Role player does not count as rank 0');
 
   const few = await setup(guild, ['solo']);
   await P.closeNow(few);
@@ -246,8 +297,21 @@ test('the bracket: needs closed sign-ups and 2 ready teams; unready teams are le
   const id2 = await setup(guild, ['e', 'f', 'g', 'h']);
   await T.editTeam(id2, await teamId(id2, 'h'), (team) => { team.members.h.status = 'pending'; });
   await P.closeNow(id2);
-  const go = act(guild, 'org', { sub: 'start', options: { tournament: id2 }, organizer: true });
-  await tournamentCmd.execute(go);
+  const ask = act(guild, 'org', { sub: 'start', options: { tournament: id2, 'best-of': 3 }, organizer: true });
+  await tournamentCmd.execute(ask);
+  const card = ask.out[0].embeds[0].toJSON();
+  assert.deepStrictEqual(card.fields.map((f) => f.value), ['Single Elimination', 'Best of **3**', 'Staff Set It', '**1.** Team e\n**2.** Team f\n**3.** Team g', '**Team h:** Not Ready, **1** Not Verified'], 'it asks first');
+  assert.strictEqual((await T.getTournament(id2)).bracket, undefined, 'no bracket before the button');
+  const [startId, cancelId] = ask.out[0].components[0].toJSON().components.map((c) => c.custom_id);
+  const stranger = act(guild, 'org2', { customId: startId, organizer: true });
+  await route('Tournament start').execute(stranger);
+  assert.strictEqual(said(stranger), 'Only the organizer who ran the command can press this.');
+  const cancel = act(guild, 'org', { customId: cancelId, organizer: true });
+  await route('Tournament start').execute(cancel);
+  assert.strictEqual(said(cancel), 'Cancelled.');
+  const go = act(guild, 'org', { customId: startId, organizer: true });
+  await route('Tournament start').execute(go);
+  assert.strictEqual((await T.getTournament(id2)).bestOf, 3);
   const all = texts(guild.channels.cache.get('signup'));
   assert.ok(said(go).includes('**3** teams') && said(go).includes('Left out: **Team h**'));
   assert.ok(all.includes('**Up Next: Match R1-2 (Semifinal)**') && all.includes('**Team e** has a bye') && all.includes('**Team h** is not in it'));
@@ -282,11 +346,11 @@ test('matches: a time, the ping with Check In, the no-show flag, a reported resu
   await P.sweep(guild, id, now);
   assert.ok(!texts(signup).includes('Check In'), 'not yet: the ping is 30 minutes before');
   await P.sweep(guild, id, now + HOUR - 29 * 60_000);
-  const pings = signup.sent.filter((p) => p.content?.includes('press **Check In**'));
+  const pings = signup.sent.filter((p) => bodyOf(p).includes('press **Check In**'));
   assert.strictEqual(pings.length, 2);
-  assert.ok(pings[0].content.startsWith('<@&role-a>') && pings[0].allowedMentions.roles.includes('role-a'), 'the team role is pinged');
+  assert.ok(bodyOf(pings[0]).startsWith('<@&role-a>') && pings[0].allowedMentions.roles.includes('role-a'), 'the team role is pinged');
   await P.sweep(guild, id, now + HOUR - 28 * 60_000);
-  assert.strictEqual(signup.sent.filter((p) => p.content?.includes('press **Check In**')).length, 2, 'pinged once');
+  assert.strictEqual(signup.sent.filter((p) => bodyOf(p).includes('press **Check In**')).length, 2, 'pinged once');
 
   const checkId = pings[0].components[0].toJSON().components[0].custom_id;
   const wrong = act(guild, 'd', { customId: checkId });
@@ -296,10 +360,10 @@ test('matches: a time, the ping with Check In, the no-show flag, a reported resu
   await route('Tournament check-in').execute(inA);
   assert.ok(said(inA).includes('**Team a** is checked in') && !said(inA).includes('Both teams'));
   await P.sweep(guild, id, now + HOUR + 1);
-  const flag = review.sent.find((p) => p.content?.includes('did not Check In'));
-  assert.ok(flag.content.includes('**Team d**') && !flag.content.includes('**Team a**') && flag.content.startsWith('<@&orgRole>'));
+  const flag = review.sent.find((p) => bodyOf(p).includes('did not Check In'));
+  assert.ok(bodyOf(flag).includes('**Team d**') && !bodyOf(flag).includes('**Team a**') && bodyOf(flag).startsWith('<@&orgRole>'));
   await P.sweep(guild, id, now + HOUR + 2);
-  assert.strictEqual(review.sent.filter((p) => p.content?.includes('did not Check In')).length, 1, 'flagged once');
+  assert.strictEqual(review.sent.filter((p) => bodyOf(p).includes('did not Check In')).length, 1, 'flagged once');
 
   // Reports: the score has to be a win that fits the match length (R1-1 is a best of 1, R1-2 a best of 3).
   assert.deepStrictEqual([P.parseScore('2-1', 3), P.parseScore(' 2 : 0 ', 3), P.parseScore('1-2', 3), P.parseScore('3-0', 3), P.parseScore('1-0', 1), P.parseScore('won', 3)], [[2, 1], [2, 0], null, null, [1, 0], null]);
@@ -308,7 +372,7 @@ test('matches: a time, the ping with Check In, the no-show flag, a reported resu
   const reported = await rep('b', '2-1');
   assert.ok(said(reported).includes("**Team c**'s Captain confirms"));
   const ask = signup.sent.at(-2);
-  assert.ok(ask.content.includes('<@c>, **Team b** reported a **2-1** win over **Team c**'));
+  assert.ok(bodyOf(ask).includes('<@c>\n**Team b** reported a **2-1** win over **Team c**'));
   assert.strictEqual(said(await rep('b', '2-0')), P.WHY_NOT.reported);
   const [confirmId, disputeId] = ask.components[0].toJSON().components.map((x) => x.custom_id);
   const own = act(guild, 'b', { customId: confirmId });
@@ -320,7 +384,7 @@ test('matches: a time, the ping with Check In, the no-show flag, a reported resu
   const dispute = act(guild, 'c', { customId: disputeId });
   await route('Tournament result answer').execute(dispute);
   assert.ok(said(dispute).includes('is disputed'));
-  assert.ok(review.sent.at(-1).content.includes('is disputed by <@c>'));
+  assert.ok(bodyOf(review.sent.at(-1)).includes('is disputed by <@c>'));
   assert.strictEqual(B.resolve((await T.getTournament(id)).bracket)['R1-2'].state, 'ready', 'a disputed result does not count');
 
   // The organizer settles it for c; then a wins by forfeit; the final is announced to both.
@@ -333,7 +397,7 @@ test('matches: a time, the ping with Check In, the no-show flag, a reported resu
   const forfeit = act(guild, 'org', { sub: 'result', options: { tournament: id, match: 'R1-1', winner: a }, organizer: true });
   await tournamentCmd.execute(forfeit);
   assert.ok(texts(signup).includes('**Match R1-1 (Semifinal):** **Team a** beat **Team d**.'));
-  assert.strictEqual(signup.sent.filter((p) => p.content?.startsWith('**Up Next: Match R2-1 (Final)**')).length, 2);
+  assert.strictEqual(signup.sent.filter((p) => bodyOf(p).startsWith('**Up Next: Match R2-1 (Final)**')).length, 2);
 
   // The final: a reports, c confirms. The winner is announced and the organizers are told to end it.
   await rep('a', '2-0');
@@ -342,7 +406,7 @@ test('matches: a time, the ping with Check In, the no-show flag, a reported resu
   await route('Tournament result answer').execute(confirm);
   assert.ok(said(confirm).includes('is confirmed'));
   assert.ok(texts(signup).includes('**Team a** won **Cup'));
-  assert.ok(review.sent.at(-1).content.includes('End it with `/tournament end`'));
+  assert.ok(bodyOf(review.sent.at(-1)).includes('End it with `/tournament end`'));
   assert.strictEqual(said(await rep('a', '2-0')), P.WHY_NOT.noOpenMatch);
   assert.ok(P.bracketView(await T.getTournament(id)).toJSON().fields.at(-1).value.includes('Team a'));
   void d;
@@ -356,15 +420,15 @@ test('scrims: a challenge is answered by that Captain, an open one by any other 
   const [a, b] = await Promise.all(['a', 'b'].map((x) => teamId(id, x)));
   const signup = guild.channels.cache.get('signup');
   const now = Date.now();
-  const run = async (user, sub, options) => { const i = act(guild, user, { sub, options }); await scrimCmd.execute(i); return i; };
+  const run = async (user, options) => { const i = act(guild, user, { sub: 'scrim', options }); await teamCmd.execute(i); return i; };
 
-  assert.strictEqual(said(await run('zz', 'open', { time: '2099-01-01 10:00' })), 'You are not on a team. Press **Sign Up** on a tournament to make one.');
-  assert.strictEqual(said(await run('a', 'challenge', { team: a, time: '2099-01-01 10:00' })), P.WHY_NOT.sameTeam);
-  assert.strictEqual(said(await run('a', 'challenge', { team: b, time: 'whenever' })), P.WHY_NOT.time);
-  assert.strictEqual(said(await run('a', 'challenge', { team: b, time: '2001-01-01 10:00' })), P.WHY_NOT.past);
-  assert.ok(said(await run('a', 'challenge', { team: 'team b', time: '2099-01-01 10:00' })).includes('**Team b** was asked'));
-  assert.ok(signup.sent.at(-1).content.startsWith('<@b>, **Team a** challenges **Team b**'));
-  assert.strictEqual(said(await run('a', 'open', { time: '2099-01-01 10:00' })), P.WHY_NOT.scrimOpen);
+  assert.strictEqual(said(await run('zz', { team: '*', time: '2099-01-01 10:00' })), 'You are not on a team. Press **Sign Up** on a tournament to make one.');
+  assert.strictEqual(said(await run('a', { team: a, time: '2099-01-01 10:00' })), P.WHY_NOT.sameTeam);
+  assert.strictEqual(said(await run('a', { team: b, time: 'whenever' })), P.WHY_NOT.time);
+  assert.strictEqual(said(await run('a', { team: b, time: '2001-01-01 10:00' })), P.WHY_NOT.past);
+  assert.ok(said(await run('a', { team: 'team b', time: '2099-01-01 10:00' })).includes('**Team b** was asked'));
+  assert.ok(bodyOf(signup.sent.at(-1)).startsWith('<@b>\n**Team a** challenges **Team b**'));
+  assert.strictEqual(said(await run('a', { team: '*', time: '2099-01-01 10:00' })), P.WHY_NOT.scrimOpen);
   const [acceptId, declineId] = signup.sent.at(-1).components[0].toJSON().components.map((x) => x.custom_id);
   const nosy = act(guild, 'c', { customId: acceptId });
   await route('Tournament scrim answer').execute(nosy);
@@ -392,9 +456,21 @@ test('scrims: a challenge is answered by that Captain, an open one by any other 
   assert.ok(!texts(signup).includes('starts <t:'));
   await P.sweep(guild, id, now + HOUR - 29 * 60_000);
   await P.sweep(guild, id, now + HOUR - 28 * 60_000);
-  assert.strictEqual(signup.sent.filter((p) => p.content?.includes('Your scrim against') && p.content.includes('starts <t:')).length, 2, 'each team once');
+  assert.strictEqual(signup.sent.filter((p) => bodyOf(p).includes('Your scrim against') && bodyOf(p).includes('starts <t:')).length, 2, 'each team once');
   await P.sweep(guild, id, now + 5 * HOUR);
   assert.deepStrictEqual((await T.getTournament(id)).scrims, {});
+});
+
+test('knocked-out teams: the loser of an elimination match, never anyone in a Round Robin', () => {
+  const single = B.build('single', ['a', 'b', 'c', 'd']);
+  const first = single.order[0];
+  const { a, b } = B.resolve(single)[first];
+  B.setResult(single, first, a);
+  assert.deepStrictEqual([...B.knockedOut(single)], [b]);
+  const robin = B.build('robin', ['a', 'b', 'c']);
+  const game = B.resolve(robin)[robin.order[0]];
+  B.setResult(robin, robin.order[0], game.a);
+  assert.strictEqual(B.knockedOut(robin).size, 0);
 });
 
 // ---------- step 7 ----------
@@ -419,8 +495,21 @@ test('ending: places are saved, the winner role is given, history lists it; clea
   assert.strictEqual((await P.cleanup(guild, id)).reason, 'notEnded');
   await P.organizerResult(id, 'R1-2', b, null);
   await P.organizerResult(id, 'R2-1', a, null);
-  const end = act(guild, 'org', { sub: 'end', options: { tournament: id, 'winner-role': 'champ' }, organizer: true });
-  await tournamentCmd.execute(end);
+  const askEnd = act(guild, 'org', { sub: 'end', options: { tournament: id, 'winner-role': 'champ' }, organizer: true });
+  await tournamentCmd.execute(askEnd);
+  const card = askEnd.out[0].embeds[0].toJSON();
+  assert.deepStrictEqual([card.title, ...card.fields.map((f) => f.value)], ['End Winter Cup', '**Team a**', '**0**', '<@&champ>\nGiven to **1** Player'], 'it asks first');
+  assert.strictEqual((await T.getTournament(id)).endedAt, undefined, 'nothing ends before the button');
+  const [endId, cancelId] = askEnd.out[0].components[0].toJSON().components.map((c) => c.custom_id);
+  const stranger = act(guild, 'org2', { customId: endId, organizer: true });
+  await route('Tournament end').execute(stranger);
+  assert.strictEqual(said(stranger), 'Only the organizer who ran the command can press this.');
+  const cancel = act(guild, 'org', { customId: cancelId, organizer: true });
+  await route('Tournament end').execute(cancel);
+  assert.strictEqual(said(cancel), 'Cancelled.');
+  assert.strictEqual((await T.getTournament(id)).endedAt, undefined);
+  const end = act(guild, 'org', { customId: endId, organizer: true });
+  await route('Tournament end').execute(end);
   assert.ok(said(end).includes('**Team a** won') && said(end).includes('<@&champ> was given to **1** of its players'));
   assert.ok(guild.log.includes('give champ a'));
   const t = await T.getTournament(id);
@@ -464,8 +553,42 @@ test('ending: places are saved, the winner role is given, history lists it; clea
   assert.deepStrictEqual([ended.champion, ended.given, ended.t.standings], [null, 0, []]);
 });
 
+test('announce: a preview first, then every team channel gets it with its players pinged; teams without a channel share one post', async () => {
+  const guild = fakeGuild('g-announce');
+  const id = await setup(guild, ['a', 'b', 'c'], { change: { name: 'Winter Cup' } });
+  for (const cap of ['a', 'b']) { guild.channel(`text-${cap}`); await T.editTeam(id, await teamId(id, cap), (team) => { team.textId = `text-${cap}`; }); }
+  await T.editTeam(id, await teamId(id, 'a'), (team) => { team.members.a2 = { sub: true, status: 'pending', at: 1 }; });
+  const crowd = Array.from({ length: 100 }, (_, i) => `${10_000_000_000_000_000n + BigInt(i)}`); // 100 long ids: more pings than fit one message
+  await T.editTeam(id, await teamId(id, 'c'), (team) => { for (const u of crowd) team.members[u] = { sub: true, status: 'pending', at: 1 }; });
+
+  const cmd = act(guild, 'org', { sub: 'announce', options: { tournament: id }, organizer: true });
+  await tournamentCmd.execute(cmd);
+  assert.strictEqual(cmd.out[0].modal.custom_id, `${P.ANNOUNCE_MODAL_ID}:${id}`);
+  const form = act(guild, 'org', { customId: cmd.out[0].modal.custom_id, fields: { title: 'Round 2 Starts Saturday', message: 'Be on time.' }, organizer: true });
+  await route('Tournament announcement').execute(form);
+  const preview = form.out[0];
+  assert.ok(said(form).includes('to every team channel, and to <#signup> for teams without one') && said(form).includes('all **3** teams'));
+  const sendId = preview.components[0].toJSON().components[0].custom_id;
+  assert.strictEqual(preview.components[0].toJSON().components[0].label, 'Send to 3 Teams');
+  assert.strictEqual(guild.channels.cache.get('text-a').sent.length, 0, 'nothing is sent before the button');
+
+  const stranger = act(guild, 'org2', { customId: sendId, organizer: true });
+  await route('Tournament announcement send').execute(stranger);
+  assert.strictEqual(said(stranger), 'Only the organizer who ran the command can press this.');
+  const send = Object.assign(act(guild, 'org', { customId: sendId, organizer: true }), { message: { embeds: preview.embeds } });
+  await route('Tournament announcement send').execute(send);
+  assert.strictEqual(said(send), 'The announcement went to **3** teams.');
+  const [toA] = guild.channels.cache.get('text-a').sent;
+  assert.deepStrictEqual([toA.content, toA.allowedMentions.users, toA.embeds[0].toJSON().title], ['<@a> <@a2>', ['a', 'a2'], 'Round 2 Starts Saturday']);
+  assert.strictEqual(guild.channels.cache.get('text-b').sent[0].content, '<@b>');
+  const shared = guild.channels.cache.get('signup').sent;
+  assert.ok(shared.length >= 2 && shared[0].embeds && !shared[1].embeds, 'the pings are split, the announcement goes once');
+  assert.ok(shared.every((p) => p.content.length <= 2000));
+  assert.deepStrictEqual(shared.flatMap((p) => p.allowedMentions.users), ['c', ...crowd], 'every player is pinged once');
+});
+
 test('every command fits Discord: required options first, descriptions short enough', () => {
-  for (const command of [tournamentCmd, teamCmd, scrimCmd]) {
+  for (const command of [tournamentCmd, teamCmd]) {
     const json = command.data.toJSON();
     assert.ok(json.options.length <= 25);
     for (const sub of json.options) {
@@ -477,4 +600,64 @@ test('every command fits Discord: required options first, descriptions short eno
     }
   }
   for (const key of Object.keys(P.WHY_NOT)) assert.ok(P.WHY_NOT[key], key);
+});
+
+test('/tournament verifications: who waits for a review, who is under investigation, who has not verified; approved players are left out', () => {
+  const t = { name: 'Cup', reviewChannelId: 'rev', teamCap: 8, teams: {
+    a: { id: 'a', name: 'Owls', captainId: 'cap', createdAt: 1, members: {
+      cap: { status: 'pending', verification: { messageId: 'm1' } }, // posted before reviews remembered their channel
+      p1: { status: 'pending', sub: true, verification: { messageId: 'm2', channelId: 'old', decision: { kind: 'investigating', by: 'o' } } },
+      p2: { status: 'approved', verification: { messageId: 'm3', decision: { kind: 'approved', by: 'o' } } },
+    } },
+    b: { id: 'b', name: 'Bats', captainId: 'c2', createdAt: 2, members: { c2: { status: 'pending' } } },
+  } };
+  const fields = P.verificationsView('g1', t).toJSON().fields;
+  assert.deepStrictEqual(fields.map((f) => f.name), ['Waiting For Review: 1', 'Investigating: 1', 'Not Verified Yet: 1']);
+  assert.strictEqual(fields[0].value, '**Owls:** <@cap>, Captain, [Review](https://discord.com/channels/g1/rev/m1)');
+  assert.strictEqual(fields[1].value, '**Owls:** <@p1>, Substitute, [Review](https://discord.com/channels/g1/old/m2)', 'the review links to the channel it was posted in');
+  assert.strictEqual(fields[2].value, '**Bats:** <@c2>, Captain');
+  assert.ok(!JSON.stringify(fields).includes('p2'), 'approved players are not listed');
+  // a long list stays inside a field's 1,024 characters
+  const many = { ...t, teams: { a: { ...t.teams.a, members: Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`u${i}`, { status: 'pending', verification: { messageId: `m${i}` } }])) } } };
+  const waiting = P.verificationsView('g1', many).toJSON().fields[0];
+  assert.ok(waiting.value.length <= 1024 && /And \*\*\d+\*\* More\.$/.test(waiting.value));
+  assert.strictEqual(P.verificationsView('g1', { ...t, teams: {} }).toJSON().fields[0].value, 'None');
+});
+
+test('/tournament teams: average rank counts verified players only, sorts, and a team page lists its players', async () => {
+  const guild = fakeGuild('g-teams-panel');
+  const id = await setup(guild, ['a', 'b', 'c']);
+  await T.editTeam(id, await teamId(id, 'c'), (team) => { team.members.c.status = 'pending'; });
+  const t = await T.getTournament(id);
+  const stats = Object.values(t.teams).map((x) => P.teamStats(t, x));
+  assert.deepStrictEqual(stats.map((s) => [s.avg, s.counted]), [[106, 1], [105, 1], [null, 0]], 'a pending player is not counted');
+  const names = (view) => P.teamsPanel(guild, t, view).embeds[0].toJSON().fields.map((f) => f.name.replace(/^\d+\. /, ''));
+  const order = (view) => names(view);
+  assert.deepStrictEqual(order({ sort: 'rank' }), ['Team a', 'Team b', 'Team c']);
+  assert.strictEqual(order({ sort: 'ready' })[2], 'Team c', 'a team that is not ready goes last');
+  assert.deepStrictEqual(names({ notReady: true }), ['Team c'], 'Not Ready Only hides ready teams');
+  const page = P.teamsPanel(guild, t, { team: await teamId(id, 'a') });
+  assert.strictEqual(page.embeds[0].toJSON().fields.length, 1);
+  assert.strictEqual(page.components.length, 2, 'the picker and Back');
+});
+
+test('/tournament verifications: a queue with one review at a time, Previous and Next, and a picker', async () => {
+  const guild = fakeGuild('g-queue');
+  const id = await setup(guild, ['a', 'b'], { approve: false });
+  for (const cap of ['a', 'b']) await T.editTeam(id, await teamId(id, cap), (team) => { team.members[cap].verification = { steamId: `s-${cap}`, report: report(`s-${cap}`, { name: `Steam ${cap}` }), flags: [], messageId: `m-${cap}`, channelId: 'c' }; });
+  let t = await T.getTournament(id);
+  const view = P.verificationQueue(guild, t);
+  assert.ok(view.embeds[0].toJSON().description.includes('<@a>'), 'the first review is shown');
+  const ids = view.components.flatMap((row) => row.toJSON().components.map((c) => c.custom_id));
+  assert.strictEqual(new Set(ids).size, ids.length, 'no two components share an id');
+  assert.ok(ids.some((x) => x.startsWith(`${V.REVIEW_ID}:${id}:`)), 'the review buttons are on the card');
+  assert.ok(P.verificationQueue(guild, t, { focus: 'b' }).embeds[0].toJSON().description.includes('<@b>'));
+  await T.editTeam(id, await teamId(id, 'b'), (team) => { team.members.b.status = 'approved'; });
+  t = await T.getTournament(id);
+  const one = P.verificationQueue(guild, t, { note: 'Approved.' });
+  assert.strictEqual(one.components.length, 2, 'one review left: the card and a disabled Previous / Next row');
+  await T.editTeam(id, await teamId(id, 'a'), (team) => { team.members.a.status = 'approved'; });
+  const none = P.verificationQueue(guild, await T.getTournament(id));
+  assert.strictEqual(none.components.length, 0, 'nothing waiting falls back to the list');
+  assert.ok(none.embeds[0].toJSON().title.endsWith('Verifications'));
 });

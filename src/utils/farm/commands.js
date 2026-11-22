@@ -1,18 +1,18 @@
-// What the farm commands (/base, /jungle, /lane, /siege) do when run. The replies are public; only the member who ran
+// What the farm commands (/farm base, /farm jungle, /farm lane, /farm siege) do when run. The replies are public; only the member who ran
 // one can press its buttons..
 const { getFarmUser, play } = require('./play');
 const { pickView, homeView, heroView, targetView, roamView, notReady } = require('./views');
 
 const start = (interaction) => interaction.deferReply();
 
-// /base: pick a hero (first time), then the base screen with every target and its cooldown.
+// /farm base: pick a hero (first time), then the base screen with every target and its cooldown.
 async function openBase(interaction) {
   await start(interaction);
   const record = await getFarmUser(interaction.user.id);
   return interaction.editReply(record.hero ? await homeView(interaction.member, record) : await pickView(interaction.member));
 }
 
-// /hero view: the hero screen (level, abilities, stats, items). No hero yet: pick one first.
+// /farm hero view: the hero screen (level, abilities, stats, items). No hero yet: pick one first.
 async function openHero(interaction) {
   await start(interaction);
   const record = await getFarmUser(interaction.user.id);
@@ -20,7 +20,7 @@ async function openHero(interaction) {
   return interaction.editReply(await heroView(interaction.member, record));
 }
 
-// /hero unlock: the Unlock Hero screen (the Switch Hero screen's Unlock Hero button). No hero yet: pick one first (the first is free).
+// /farm hero unlock: the Unlock Hero screen (the Switch Hero screen's Unlock Hero button). No hero yet: pick one first (the first is free).
 async function openUnlock(interaction) {
   await start(interaction);
   const record = await getFarmUser(interaction.user.id);
@@ -34,7 +34,7 @@ async function openTarget(interaction, key, lane) {
   return interaction.editReply(record.hero ? await targetView(interaction.member, key, record, Date.now(), lane) : await pickView(interaction.member));
 }
 
-// /jungle roam: goes straight to the result (a roam can't fail, so there is nothing to confirm).
+// /farm jungle roam: goes straight to the result (a roam can't fail, so there is nothing to confirm).
 async function runRoam(interaction) {
   await start(interaction);
   const record = await getFarmUser(interaction.user.id);

@@ -1,93 +1,170 @@
-// /shop-config (staff): which Shop sections are on, what each thing costs, the Hideout's level, and where Color Roles
-// are made. Saved per server. A slash command: `data` is what Discord shows, `execute` runs when someone uses it.
+// /shop-config, for staff: which Shop sections are on, what each thing costs, the Hideout's
+// level, and where Color Roles are made. Saved per server. A slash command: `data` is what
+// Discord shows, `execute` runs when someone uses it.
 // What the Shop does with these: utils/shop/shop.js. The settings: utils/shop/shopSettings.js.
 const { SlashCommandBuilder, PermissionFlagsBits } = require('discord.js');
 const { requirePermission } = require('../../utils/permissions');
 const { privateReply } = require('../../utils/embeds');
-const { ITEMS, SECTION_NAMES, shopConfig, updateShopConfig } = require('../../utils/shop/shopSettings');
+const {
+  ITEMS,
+  SECTION_NAMES,
+  shopConfig,
+  updateShopConfig,
+} = require('../../utils/shop/shopSettings');
 const { boldSouls } = require('../../utils/format');
-const { MAX_LEVEL } = require('../../utils/economy/xp');
+const { LEVEL_LIMIT } = require('../../utils/economy/xp');
 
-const choices = (obj, name) => Object.entries(obj).map(([value, v]) => ({ name: name(v), value }));
+// Slash command choices from a table keyed by choice value. `labelOf` gives each entry's shown name.
+const choicesFrom = (table, labelOf) =>
+  Object.entries(table).map(([key, entry]) => ({ name: labelOf(entry), value: key }));
 
-// The private summary: each section on or off, every price (default marked), the level and the Color Role spot.
-async function summary(guild) {
-  const cfg = await shopConfig(guild.id);
-  const sections = Object.entries(SECTION_NAMES).map(([key, label]) => `${cfg.on(key) ? 'On' : 'Off'}: **${label}**`);
-  const prices = Object.entries(ITEMS).map(([key, item]) => `${item.label}: ${boldSouls(cfg.price(key))}${cfg.price(key) === item.price ? '' : ' (changed)'}`);
-  const below = cfg.colorBelow && guild.roles.cache.get(cfg.colorBelow);
+// The private summary: each section on or off, every price with changed ones marked, the Hideout
+// level and where Color Roles go.
+async function buildSummary(guild) {
+  const shopSettings = await shopConfig(guild.id);
+  const sectionLines = Object.entries(SECTION_NAMES)
+    .map(([key, label]) => `${shopSettings.on(key) ? 'On' : 'Off'}: **${label}**`);
+  const priceLines = Object.entries(ITEMS).map(([key, item]) => {
+    const price = shopSettings.price(key);
+    return `${item.label}: ${boldSouls(price)}${price === item.price ? '' : ', Changed'}`;
+  });
+  const colorBelowRole = shopSettings.colorBelow && guild.roles.cache.get(shopSettings.colorBelow);
   return [
-    '**Sections**', ...sections, '',
-    '**Prices**', ...prices, '',
-    `**Hideout Level:** ${cfg.hideoutLevel}`,
-    `**Color Roles Go Under:** ${below ? `${below}` : "The Shopkeeper's top role"}`,
+    '**Sections**', ...sectionLines, '',
+    '**Prices**', ...priceLines, '',
+    `**Hideout Level:** ${shopSettings.hideoutLevel}`,
+    `**Color Roles Go Under:** ${colorBelowRole ? `${colorBelowRole}` : "The Shopkeeper's Top Role"}`,
   ].join('\n');
 }
+
+// /shop-config section: puts a Shop section on the shelf or takes it off. Returns the reply line.
+async function setSection(guild, options) {
+  const sectionKey = options.getString('section');
+  const isOn = options.getBoolean('on');
+  await updateShopConfig(guild.id, (shopSettings) => ({
+    ...shopSettings,
+    off: isOn
+      ? (shopSettings.off ?? []).filter((offSection) => offSection !== sectionKey)
+      : [...new Set([...(shopSettings.off ?? []), sectionKey])],
+  }));
+  return `**${SECTION_NAMES[sectionKey]}** is ${isOn ? 'on the shelf' : 'off the shelf'}.`;
+}
+
+// /shop-config price: sets what an item costs. With no Souls given, it goes back to the usual
+// price. Returns the reply line.
+async function setPrice(guild, options) {
+  const itemKey = options.getString('item');
+  const souls = options.getInteger('souls');
+  await updateShopConfig(guild.id, (shopSettings) => {
+    const prices = { ...shopSettings.prices };
+    if (souls === null) delete prices[itemKey];
+    else prices[itemKey] = souls;
+    return { ...shopSettings, prices };
+  });
+  const item = ITEMS[itemKey];
+  if (souls === null) return `**${item.label}** is back to ${boldSouls(item.price)}.`;
+  return `**${item.label}** now costs ${boldSouls(souls)}.`;
+}
+
+// /shop-config hideout-level: the level a member needs to buy a Hideout. Returns the reply line.
+async function setHideoutLevel(guild, options) {
+  const level = options.getInteger('level');
+  await updateShopConfig(guild.id, (shopSettings) => ({ ...shopSettings, hideoutLevel: level }));
+  return `A Hideout needs **Level ${level}** now.`;
+}
+
+// /shop-config color-below: the role new Color Roles are made under. No role means the Bot's top
+// role. Returns the reply line.
+async function setColorBelow(guild, options) {
+  const role = options.getRole('role');
+  await updateShopConfig(guild.id, (shopSettings) => ({
+    ...shopSettings,
+    colorBelow: role?.id ?? null,
+  }));
+  if (!role) return "New Color Roles go just under my top role.";
+  return `New Color Roles go just under ${role}.`;
+}
+
+// Any other subcommand but show is color-below.
+const SETTING_CHANGES = {
+  section: setSection,
+  price: setPrice,
+  'hideout-level': setHideoutLevel,
+};
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('shop-config')
-    .setDescription('Staff: set up the Shop')
+    .setDescription('Staff: set up the Shop.')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-    .addSubcommand((s) => s.setName('show').setDescription('Every Shop section and price'))
-    .addSubcommand((s) =>
-      s
+    .addSubcommand((subcommand) =>
+      subcommand
+        .setName('show')
+        .setDescription('Every Shop section and price.'),
+    )
+    .addSubcommand((subcommand) =>
+      subcommand
         .setName('section')
-        .setDescription('Put a Shop section on the shelf or take it off')
-        .addStringOption((o) => o.setName('section').setDescription('Which section').setRequired(true).addChoices(...choices(SECTION_NAMES, (n) => n)))
-        .addBooleanOption((o) => o.setName('on').setDescription('On sale?').setRequired(true)),
+        .setDescription('Put a Shop section on the shelf or take it off.')
+        .addStringOption((option) =>
+          option
+            .setName('section')
+            .setDescription('Which section')
+            .setRequired(true)
+            .addChoices(...choicesFrom(SECTION_NAMES, (sectionName) => sectionName)),
+        )
+        .addBooleanOption((option) =>
+          option
+            .setName('on')
+            .setDescription('On sale?')
+            .setRequired(true),
+        ),
     )
-    .addSubcommand((s) =>
-      s
+    .addSubcommand((subcommand) =>
+      subcommand
         .setName('price')
-        .setDescription("Set what something costs in this server's Shop")
-        .addStringOption((o) => o.setName('item').setDescription('Which item').setRequired(true).addChoices(...choices(ITEMS, (i) => i.label)))
-        .addIntegerOption((o) => o.setName('souls').setDescription('Price in Souls (leave empty to go back to the usual price)').setMinValue(1).setMaxValue(1_000_000_000)),
+        .setDescription("Set what something costs in this server's Shop.")
+        .addStringOption((option) =>
+          option
+            .setName('item')
+            .setDescription('Which item')
+            .setRequired(true)
+            .addChoices(...choicesFrom(ITEMS, (item) => item.label)),
+        )
+        .addIntegerOption((option) =>
+          option
+            .setName('souls')
+            .setDescription('Price in Souls. Leave empty for the usual price.')
+            .setMinValue(1)
+            .setMaxValue(1_000_000_000),
+        ),
     )
-    .addSubcommand((s) =>
-      s
+    .addSubcommand((subcommand) =>
+      subcommand
         .setName('hideout-level')
-        .setDescription('The level a member needs to buy a Hideout')
-        .addIntegerOption((o) => o.setName('level').setDescription('Level').setRequired(true).setMinValue(0).setMaxValue(MAX_LEVEL)),
+        .setDescription('The level a member needs to buy a Hideout.')
+        .addIntegerOption((option) =>
+          option
+            .setName('level')
+            .setDescription('Level')
+            .setRequired(true)
+            .setMinValue(0)
+            .setMaxValue(LEVEL_LIMIT),
+        ),
     )
-    .addSubcommand((s) =>
-      s
+    .addSubcommand((subcommand) =>
+      subcommand
         .setName('color-below')
-        .setDescription('New Color Roles are made just under this role (leave empty for my top role)')
-        .addRoleOption((o) => o.setName('role').setDescription('A staff role works well')),
+        .setDescription('New Color Roles are made just under this role. Leave empty for my top role.')
+        .addRoleOption((option) => option.setName('role').setDescription('A staff role works well')),
     ),
 
   async execute(interaction) {
     if (!(await requirePermission(interaction, PermissionFlagsBits.ManageGuild))) return;
     const { guild, options } = interaction;
-    const sub = options.getSubcommand();
-    if (sub === 'show') return privateReply(interaction, await summary(guild));
-
-    let line;
-    if (sub === 'section') {
-      const key = options.getString('section');
-      const on = options.getBoolean('on');
-      await updateShopConfig(guild.id, (s) => ({ ...s, off: on ? (s.off ?? []).filter((k) => k !== key) : [...new Set([...(s.off ?? []), key])] }));
-      line = `**${SECTION_NAMES[key]}** is ${on ? 'on the shelf' : 'off the shelf'}.`;
-    } else if (sub === 'price') {
-      const key = options.getString('item');
-      const souls = options.getInteger('souls');
-      await updateShopConfig(guild.id, (s) => {
-        const prices = { ...s.prices };
-        if (souls === null) delete prices[key];
-        else prices[key] = souls;
-        return { ...s, prices };
-      });
-      line = souls === null ? `**${ITEMS[key].label}** is back to ${boldSouls(ITEMS[key].price)}.` : `**${ITEMS[key].label}** now costs ${boldSouls(souls)}.`;
-    } else if (sub === 'hideout-level') {
-      const level = options.getInteger('level');
-      await updateShopConfig(guild.id, (s) => ({ ...s, hideoutLevel: level }));
-      line = `A Hideout needs **Level ${level}** now.`;
-    } else {
-      const role = options.getRole('role');
-      await updateShopConfig(guild.id, (s) => ({ ...s, colorBelow: role?.id ?? null }));
-      line = role ? `New Color Roles go just under ${role}.` : "New Color Roles go just under my top role.";
-    }
-    return privateReply(interaction, line);
+    const subcommand = options.getSubcommand();
+    if (subcommand === 'show') return privateReply(interaction, await buildSummary(guild));
+    const changeSetting = SETTING_CHANGES[subcommand] ?? setColorBelow;
+    return privateReply(interaction, await changeSetting(guild, options));
   },
 };

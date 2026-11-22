@@ -1,4 +1,4 @@
-// The item shop picture (/base dropdown "Item Shop", or Item Shop on the hero screen), drawn like the in-game shop: the game's own
+// The item shop picture (/farm base dropdown "Item Shop", or Item Shop on the hero screen), drawn like the in-game shop: the game's own
 // tab art (Weapon "Fairfax", Vitality "MPS", Spirit "Curiosity Catalog") with its four tier boxes, the items as the game's shop cards (card back per
 // kind and tier, the item's shop picture, its name, ACTIVE / IMBUE tags), the tier prices on the dark plates, and the three tabs down the left side.
 // On top of the game's look: what the member owns, can upgrade, or can't afford. The Broker and Sell tabs have no art in the game, so they are drawn
@@ -575,7 +575,7 @@ async function brokerPage({ open, timer, cards, empty }) {
       g.fillStyle = BROKER;
       write(g, 'CORRUPT AN ITEM', x + 86, 54, 42, false);
       g.fillStyle = 'rgba(230,220,205,0.85)';
-      write(g, 'One Per Hero, For Its Price Again', x + 4, 98, 26, false);
+      write(g, 'One per Hero, for Its Price Again', x + 4, 98, 26, false);
     },
     async right(g, x, zw) { // the neon sign, and the time left
       const mid = x - 26 + zw / 2;
@@ -590,7 +590,7 @@ async function brokerPage({ open, timer, cards, empty }) {
       }
       g.restore();
       g.fillStyle = 'rgba(230,220,205,0.9)';
-      write(g, open ? `Closes In ${timer}` : `Opens In ${timer}`, mid, 96, 26);
+      write(g, open ? `Closes in ${timer}` : `Opens in ${timer}`, mid, 96, 26);
     },
   });
   if (!cards.length) {

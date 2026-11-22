@@ -115,7 +115,7 @@ function startView(id, game) {
     rows: [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder()
       .setCustomId(`${BUTTON_ID}:${id}`)
       .setPlaceholder('Pick your Remling...')
-      .addOptions(game.odds.map((o, i) => ({ label: `${NAMES[i]} (${o}×)`, value: String(i), emoji: emoji[i] }))))],
+      .addOptions(game.odds.map((o, i) => ({ label: `${NAMES[i]}: ${o}×`, value: String(i), emoji: emoji[i] }))))],
     footer: `"${pickRandom(START_LINES)}"`,
   });
 }

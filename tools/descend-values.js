@@ -1,4 +1,4 @@
-// What each shop item is worth to each hero in /descend (Nov 2, for balancing): `node tools/descend-values.js [--hero=Name|all] [--redo=1] [--seeds=3]`.
+// What each shop item is worth to each hero in /farm descend (Nov 2, for balancing): `node tools/descend-values.js [--hero=Name|all] [--redo=1] [--seeds=3]`.
 // Each hero gets a level-18 kit of 9 basic items; the enemies of 14 real Descend rooms (floor-4 rooms, base archetype rooms, 4 bosses) are scaled until that
 // kit wins about half, then every item the runs offer is added to it (or, held, taken out) on the same seeds. An item's value is the average change in
 // the fight's score (a win: 1 + health left; a loss: the share of enemy health taken off). Saved to assets/farm/descendValues.json ({ hero: { item: value } }),

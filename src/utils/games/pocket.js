@@ -231,7 +231,7 @@ function view(id, game) {
   if (game.phase === 'offer') {
     const rows = board20(true);
     rows.push([
-      [`${BUTTON_ID}:${id}:deal`, `Deal (${fmt(game.offer)})`, ButtonStyle.Success],
+      [`${BUTTON_ID}:${id}:deal`, `Deal: ${fmt(game.offer)}`, ButtonStyle.Success],
       [`${BUTTON_ID}:${id}:nodeal`, 'No Deal', ButtonStyle.Danger],
     ]);
     return gameMessage(HOST, {

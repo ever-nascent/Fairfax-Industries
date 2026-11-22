@@ -1,4 +1,4 @@
-// The picture on the /jungle roam result: everything the hero picked up as one card, drawn in the Deadlock comic look (halftone, grain,
+// The picture on the /farm jungle roam result: everything the hero picked up as one card, drawn in the Deadlock comic look (halftone, grain,
 // vignette; see art.js). Top: the four finds (all shown, what wasn't found is dimmed). Bottom left: the permanent buffs gained. Bottom
 // right: this hour's bridge buff (lit when found). Bottom strip: the souls.
 const path = require('node:path');

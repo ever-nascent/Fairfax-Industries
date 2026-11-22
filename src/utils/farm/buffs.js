@@ -63,7 +63,7 @@ const BRIDGE = {
   movement: { name: 'Movement', text: '+2 Stamina, +1.5 m/s Sprint Speed', apply: (s) => { s.moveSpeed += 1.5; } },
   survival: { name: 'Survival', text: '+200 Max Health, +4 Health Regen', apply: (s) => { s.maxHealth += 200; s.healthRegen += 4; } },
 };
-// The Soul Urn's carrier (/descend's Urn event, Nov 4; the wiki's Soul Urn page): +2 m/s move speed, +1 stamina, +25% stamina regen, 100% slow
+// The Soul Urn's carrier (/farm descend's Urn event, Nov 4; the wiki's Soul Urn page): +2 m/s move speed, +1 stamina, +25% stamina regen, 100% slow
 // resist, no parry (+10% dash distance isn't simulated). Not a bridge buff (never found or held), so it is apart from BRIDGE; stats.js applies both.
 const URN_CARRIER = { name: 'Soul Urn', text: '+2 m/s Move Speed, +1 Stamina, +25% Stamina Regen, Slow Immunity, No Parry', apply: (s) => { s.moveSpeed += 2; s.stamina += 1; s.staminaRegen += 0.25; s.slowResist = 1; s.noParry = true; } };
 const KIT_BUFFS = { ...BRIDGE, urn: URN_CARRIER };

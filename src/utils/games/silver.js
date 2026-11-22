@@ -205,7 +205,7 @@ function resultView(game, balance) {
   return view({
     lines: [...log, `**${mention(game.winner)} Is The Last One Standing.**`],
     fields: [...chargeFields(game), ['Winner', mention(game.winner)], ['Pot', pot(game)]],
-    buttons: [[`${AGAIN_ID}:${game.bet}:${game.userId}:${game.opponentId}`, `Rematch (${fmt(game.bet)})`, ButtonStyle.Primary]],
+    buttons: [[`${AGAIN_ID}:${game.bet}:${game.userId}:${game.opponentId}`, `Rematch: ${fmt(game.bet)}`, ButtonStyle.Primary]],
     footer: `"${pickRandom(DUEL_LINES)}"`,
     color: GREEN,
   });
@@ -310,7 +310,7 @@ async function timeoutView(id, game, balance) {
   return view({
     lines: [`${mention(game.userId)} And ${mention(game.opponentId)} Never Finished. Both Got ${boldSouls(game.bet)} Back.`],
     footer: `"${pickRandom(TIMEOUT_LINES)}"`,
-    buttons: [[`${AGAIN_ID}:${game.bet}:${game.userId}:${game.opponentId}`, `Rematch (${fmt(game.bet)})`, ButtonStyle.Primary]],
+    buttons: [[`${AGAIN_ID}:${game.bet}:${game.userId}:${game.opponentId}`, `Rematch: ${fmt(game.bet)}`, ButtonStyle.Primary]],
     mood: 'gloat',
   });
 }

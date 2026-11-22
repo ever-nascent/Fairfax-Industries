@@ -39,7 +39,7 @@ test('once (Oct 11): the server balance, buffs, Rejuvs, growth and cooldowns go 
   await xp.set('h2', { xp: 5, souls: 300 });
   await farm.set('h2', { hero: 'Abrams', heroes: { Abrams: { earned: 10, tiers: {}, items: {} } }, rejuvs: 1 });
   await xp.set('h3', { xp: 5, souls: 99 });
-  await farm.set('h3', { hero: null, heroes: {} }); // opened /base, never picked
+  await farm.set('h3', { hero: null, heroes: {} }); // opened /farm base, never picked
   await xp.set('h4', { xp: 5, souls: 77 }); // never farmed
   assert.strictEqual(await moveToHeroes(), true);
   const raw = await farm.get('h1');

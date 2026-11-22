@@ -5,7 +5,7 @@ const path = require('node:path');
 const { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, SlashCommandBuilder } = require('discord.js');
 const { changeSouls } = require('../economy/xp');
 const { track } = require('../economy/quests');
-const { fmt, soulsText, boldSouls } = require('../format');
+const { fmt, soulsText } = require('../format');
 const { replyEmbed, privateReply } = require('../embeds');
 const { shortId, pickRandom } = require('../random');
 const { runInGuild, currentGuild } = require('../guildContext');
@@ -64,12 +64,11 @@ const GREEN = 0x248046;
 const RED = 0xda373c;
 const mention = (id) => `<@${id}>`;
 const pot = (game) => game.bet * 2;
-const versusLine = (game) => `${mention(game.userId)} vs ${mention(game.opponentId)}, ${boldSouls(game.bet)} each.`;
 
 // The money row of a finished game (the template): Bet / Won (Lost: the bet, when nothing came back) /
 // New Balance, the new balance as a plain number.
 const resultFields = (bet, won, balance) => [['Bet', bet], won ? ['Won', won] : ['Lost', bet], ['New Balance', balance]];
-const playAgainButton = (againId, bet, userId) => [`${againId}:${bet}:${userId}`, `Play Again (${fmt(bet)})`, ButtonStyle.Success];
+const playAgainButton = (againId, bet, userId) => [`${againId}:${bet}:${userId}`, `Play Again: ${fmt(bet)}`, ButtonStyle.Success];
 
 // A game message. host: { color, name, icon (ability icon file, top left), art (folder with the host's
 // portrait.png / gloat.png / injured.png), prefix (their attachment names) }.
@@ -161,7 +160,7 @@ function betCommand(name, description, games) {
           .addChoices(...Object.entries(games).map(([value, g]) => ({ name: g.label, value }))),
       )
       .addIntegerOption((o) =>
-        o.setName('bet').setDescription(`Souls to bet (at least ${MIN_BET}, up to your whole balance)`).setMinValue(MIN_BET).setRequired(true),
+        o.setName('bet').setDescription(`Souls to bet. At least ${MIN_BET}, up to your whole balance.`).setMinValue(MIN_BET).setRequired(true),
       )
       .addUserOption((o) => o.setName('opponent').setDescription(`${list('disjunction')}: play this member instead of the host`)),
     execute(interaction) {
@@ -292,4 +291,4 @@ async function finishStale(client, game, id, g) {
   if (g.messageId) await edit(await game.timeoutView(id, g, user?.souls ?? 0));
 }
 
-module.exports = { MIN_BET, TIME_LIMIT_MINUTES, forGame, takeBet, stake, pay, openGame, GREEN, RED, mention, pot, versusLine, resultFields, playAgainButton, gameMessage, betCommand, gameButtons, timeoutMessage, staked, plainTimeout, expireGames };
+module.exports = { MIN_BET, TIME_LIMIT_MINUTES, forGame, takeBet, stake, pay, openGame, GREEN, RED, mention, pot, resultFields, playAgainButton, gameMessage, betCommand, gameButtons, timeoutMessage, staked, plainTimeout, expireGames };

@@ -34,7 +34,7 @@ class SetupBishop extends Ability {
   }
 
   want(fight) { return fight.foes.length > 0 && !this.out; }
-  status(fight) { return this.out ? 'On The Board' : super.status(fight); }
+  status(fight) { return this.out ? 'On the Board' : super.status(fight); }
 
   cast(fight) {
     this.out = true;
@@ -148,7 +148,7 @@ class DevelopQueen extends Ability {
   }
 
   want(fight) { return fight.foes.length > 0 && !this.out; }
-  status(fight) { return this.out ? 'On The Board' : super.status(fight); }
+  status(fight) { return this.out ? 'On the Board' : super.status(fight); }
 
   cast(fight) {
     this.out = true;

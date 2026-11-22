@@ -23,3 +23,12 @@ test('the text fills in the member, the server and the count', () => {
   const member = { toString: () => '<@1>', guild: { name: 'Den', memberCount: 12 } };
   assert.strictEqual(render('{member} joined {server} (#{count}) {member}', member), '<@1> joined Den (#12) <@1>');
 });
+
+test('welcomeEmbed: title, color, avatar thumbnail and image only when set', () => {
+  const { welcomeEmbed } = require('../src/utils/server/welcome');
+  const member = { displayName: 'Ann', guild: { name: 'G', memberCount: 5 }, displayAvatarURL: () => 'https://a/x.png', toString: () => '<@1>' };
+  const plain = welcomeEmbed({ text: 'Hi {member}' }, member).toJSON();
+  assert.ok(!plain.title && !plain.thumbnail && !plain.image);
+  const styled = welcomeEmbed({ text: 'Hi', title: '{member} #{count}', color: 0x123456, thumbnail: 'avatar', image: 'https://i/y.png' }, member).toJSON();
+  assert.deepStrictEqual([styled.title, styled.color, styled.thumbnail.url, styled.image.url], ['Ann #5', 0x123456, 'https://a/x.png', 'https://i/y.png']);
+});

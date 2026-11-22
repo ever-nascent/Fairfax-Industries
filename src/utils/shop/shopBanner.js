@@ -143,14 +143,20 @@ function plateText(g, souls, price, x, y) {
   drawSouls(g, souls, x, y - 28, 30);
   g.fillText(price, x + 20, y);
 }
-// Draws the tier's price plate with its top-left at (x, y); returns its width.
+// "TIER n" after a price plate, its middle level with the price's middle (`mid`, from plate()).
+function tierLabel(g, tier, x, mid, size) {
+  g.font = `${size}px ${SERIF}`;
+  g.fillStyle = '#2e261c';
+  g.fillText(`TIER ${tier}`, x, mid + g.measureText('TIER').actualBoundingBoxAscent / 2);
+}
+// Draws the tier's price plate with its top-left at (x, y); returns { w: its width, mid: the price's middle height }.
 function plate(g, rnd, tier, x, y, price, souls) {
   const w = priceWidth(g, price) + 30;
   const h = 46;
   g.save();
   g.translate(x, y);
   if (tier === 4) {
-    // straight octagon, double bronze outline, a point with a star above and below
+    // straight octagon, double bronze outline, a point above and below, a star on the top one
     const hw = w + 26;
     const cut = 10;
     const oct = (i) => {
@@ -180,12 +186,12 @@ function plate(g, rnd, tier, x, y, price, souls) {
     g.stroke();
     g.fillStyle = '#b07a35';
     star(g, hw / 2, -6, 4.5);
-    star(g, hw / 2, h + 6, 4.5);
     plateText(g, souls, price, 22, 35);
     g.restore();
-    return hw;
+    return { w: hw };
   }
-  g.rotate(tier === 2 ? -0.03 : -0.045);
+  const tilt = tier === 2 ? -0.03 : -0.045;
+  g.rotate(tilt);
   if (tier === 3) {
     // ticket: notched corners, dotted gold border
     const n = 8;
@@ -214,7 +220,11 @@ function plate(g, rnd, tier, x, y, price, souls) {
   }
   plateText(g, souls, price, 14, 36);
   g.restore();
-  return w;
+  // the price's middle, at the plate's right end (nearest the label), after the tilt
+  g.font = '34px Retail';
+  const m = g.measureText(price);
+  const ly = 36 - (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+  return { w, mid: y + w * Math.sin(tilt) + ly * Math.cos(tilt) };
 }
 
 // ---- tier panel frames ----
@@ -493,10 +503,8 @@ async function renderShopBanner({ name, level, fill, souls: balance, heroSlug })
     const w = Math.max(cardsW + 2 * pad, priceWidth(g, t.price) + 30 + labelWidth(t.tier) + 6);
     frame(g, rnd, t.tier, x, rowY, w, rowH);
     t.cards.forEach((cd, j) => card(g, rnd, t.tier, x + (w - cardsW) / 2 + j * (size.w + 10), rowY + 30 + (rowH - 30 - size.h) / 2, cd));
-    const plateW = plate(g, rnd, t.tier, x - 8, rowY - 30, t.price, souls);
-    g.font = `20px ${SERIF}`;
-    g.fillStyle = '#2e261c';
-    g.fillText(`TIER ${t.tier}`, x + plateW - 2, rowY - 2);
+    const p = plate(g, rnd, t.tier, x - 8, rowY - 30, t.price, souls);
+    tierLabel(g, t.tier, x + p.w - 2, p.mid, 20);
     x += w + gap;
   }
 
@@ -523,17 +531,13 @@ async function renderShopBanner({ name, level, fill, souls: balance, heroSlug })
   return jpeg(c);
 }
 
-// A tick (met) or a cross (not met).
-function tick(g, x, y, ok) {
+// A cross (a requirement not met).
+function cross(g, x, y) {
   g.lineWidth = 4;
   g.lineCap = 'round';
-  g.strokeStyle = ok ? '#7fd9a8' : '#e0664a';
+  g.strokeStyle = '#e0664a';
   g.beginPath();
-  if (ok) {
-    g.moveTo(x, y); g.lineTo(x + 7, y + 8); g.lineTo(x + 20, y - 8);
-  } else {
-    g.moveTo(x, y - 8); g.lineTo(x + 16, y + 8); g.moveTo(x + 16, y - 8); g.lineTo(x, y + 8);
-  }
+  g.moveTo(x, y - 8); g.lineTo(x + 16, y + 8); g.moveTo(x + 16, y - 8); g.lineTo(x, y + 8);
   g.stroke();
   g.lineCap = 'butt';
 }
@@ -543,7 +547,7 @@ const PAGE_H = 540;
 
 // One item's Shop page, on the shop-page paper. Left: a close-up of its tier panel with a big card.
 // Right: title, subtitle, what you get (`lines`: each a string, or [text, bold text, text]), then a dark box of
-// `cells`: { kind: 'level' | 'souls' | 'text', label, value, sub?, ok? } (ok true/false draws a tick/cross).
+// `cells`: { kind: 'level' | 'souls' | 'text', label, value, sub?, ok? } (ok false draws a cross).
 // item: 'soulBoost' | 'rejuv' | 'hideout' | 'colorRole' (`swatch`: its colour). Returns a PNG buffer.
 async function renderItemPage({ item, tier, price, title, subtitle, lines, cells, level = 0, fill = 0, swatch }) {
   const { rejuv, souls } = await loadArt();
@@ -568,10 +572,8 @@ async function renderItemPage({ item, tier, price, title, subtitle, lines, cells
     g.fillText('EXPERTS ONLY', tx + tw / 2, ty + 82);
     g.textAlign = 'left';
   } else {
-    const plateW = plate(g, rnd, tier, tx - 8, ty - 30, price, souls);
-    g.font = `22px ${SERIF}`;
-    g.fillStyle = '#2e261c';
-    g.fillText(`TIER ${tier}`, tx + plateW - 2, ty - 2);
+    const p = plate(g, rnd, tier, tx - 8, ty - 30, price, souls);
+    tierLabel(g, tier, tx + p.w - 2, p.mid, 22);
   }
   const scale = 1.5;
   card(g, rnd, tier, tx + (tw - CARD.w * scale) / 2, ty + (tier === 4 ? 100 : 70), itemCards(g, { rejuv, souls, swatch })[item], scale);
@@ -635,7 +637,7 @@ async function renderItemPage({ item, tier, price, title, subtitle, lines, cells
       g.fillStyle = '#b8a27a';
       g.fillText(cell.sub, x + vw + 8, by + 66);
     }
-    if (cell.ok !== undefined) tick(g, rx + (i + 1) * cw - 44, by + 52, cell.ok);
+    if (cell.ok === false) cross(g, rx + (i + 1) * cw - 44, by + 52);
   });
 
   for (let i = 0; i < 2500; i++) {

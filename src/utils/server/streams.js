@@ -51,6 +51,12 @@ async function twitchLive(login) {
   };
 }
 
+// For adding a name: throws when the Twitch account does not exist. A live lookup alone cannot tell missing from offline.
+async function twitchExists(login) {
+  const [user] = await helix(`users?login=${login}`);
+  if (!user) throw new Error('Twitch: no such user');
+}
+
 async function tiktokLive(login) {
   const r = await fetch(`https://www.tiktok.com/api-live/user/room/?aid=1988&sourceType=54&uniqueId=${login}`, {
     headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36' },
@@ -69,10 +75,10 @@ async function tiktokLive(login) {
   };
 }
 
-// storeKey: Twitch keeps the key it had before TikTok was added.
+// storeKey: Twitch keeps the key it had before TikTok was added. verify: throws for an account that does not exist.
 const PLATFORMS = {
-  twitch: { label: 'Twitch', color: 0x9146ff, storeKey: 'last', fetchLive: twitchLive, enabled: () => !!(process.env.TWITCH_CLIENT_ID && process.env.TWITCH_CLIENT_SECRET) },
-  tiktok: { label: 'TikTok', color: 0xfe2c55, storeKey: 'lastTiktok', fetchLive: tiktokLive, enabled: () => true },
+  twitch: { label: 'Twitch', color: 0x9146ff, storeKey: 'last', fetchLive: twitchLive, verify: twitchExists, enabled: () => !!(process.env.TWITCH_CLIENT_ID && process.env.TWITCH_CLIENT_SECRET) },
+  tiktok: { label: 'TikTok', color: 0xfe2c55, storeKey: 'lastTiktok', fetchLive: tiktokLive, verify: tiktokLive, enabled: () => true },
 };
 
 // ---- Settings: one set per server ----
@@ -83,7 +89,7 @@ const defaults = (guildId) => (isHomeGuild(guildId) ? { channelId: STREAM_CHANNE
 const stateKey = (guildId, key) => (isHomeGuild(guildId) ? key : `${key}:${guildId}`);
 
 async function getConfig(guildId) {
-  return { ping: 'everyone', ...defaults(guildId), ...(await settingsStore().get(guildId)), description: await getDescription(guildId) };
+  return { ping: 'none', streamers: [], ...defaults(guildId), ...(await settingsStore().get(guildId)), description: await getDescription(guildId) };
 }
 const updateConfig = (guildId, patch) => settingsStore().update(guildId, (saved) => ({ ...defaults(guildId), ...saved, ...patch }));
 const getDescription = async (guildId) => (await store().get(stateKey(guildId, 'description'))) || '';
@@ -91,50 +97,91 @@ const setDescription = (guildId, text) => store().set(stateKey(guildId, 'descrip
 // A new name starts the first-check-stays-quiet rule over, so switching an alert on mid-stream doesn't ping.
 const forgetStream = (guildId, platform) => store().delete(stateKey(guildId, PLATFORMS[platform].storeKey));
 
-// What an alert starts with: @everyone, @here, a role id, or nothing ('none').
+// ---- More streamers: staff add them with /stream-alerts ----
+// Saved in the server's settings as streamers: [{ platform, login, addedBy }], next to the one Twitch and one TikTok name /stream-config sets.
+const MAX_STREAMERS = 10; // each one is a request a minute
+const NAME_OK = { twitch: /^\w{3,25}$/, tiktok: /^[\w.]{2,24}$/ };
+const same = (s, platform, login) => s.platform === platform && s.login.toLowerCase() === login.toLowerCase();
+const streamerState = (platform, login) => `x:${platform}:${login.toLowerCase()}`; // the "who is live" memory of one added streamer
+
+// Returns { ok: true } or { ok: false, reason: 'full' | 'dup' }.
+async function addStreamer(guildId, platform, login, addedBy) {
+  let reason = null;
+  await settingsStore().update(guildId, (saved) => {
+    const cfg = { ...defaults(guildId), ...saved };
+    const list = cfg.streamers ?? [];
+    if (list.length >= MAX_STREAMERS) { reason = 'full'; return saved; }
+    if (cfg[platform]?.toLowerCase() === login.toLowerCase() || list.some((s) => same(s, platform, login))) { reason = 'dup'; return saved; }
+    return { ...cfg, streamers: [...list, { platform, login, addedBy }] };
+  });
+  return reason ? { ok: false, reason } : { ok: true };
+}
+
+// Returns 'ok' | 'none'.
+async function removeStreamer(guildId, platform, login) {
+  let result = 'none';
+  await settingsStore().update(guildId, (saved) => {
+    const found = saved?.streamers?.find((s) => same(s, platform, login));
+    if (!found) return saved;
+    result = 'ok';
+    return { ...saved, streamers: saved.streamers.filter((s) => s !== found) };
+  });
+  if (result === 'ok') await store().delete(stateKey(guildId, streamerState(platform, login)));
+  return result;
+}
+
+// What an alert starts with: a role id, @everyone (only when staff chose it), or nothing. Never @here (an old saved 'here' pings nobody).
+// The only place in the bot allowed to ping @everyone.
 function pingOf(ping) {
-  if (ping === 'none') return { text: '', allowedMentions: { parse: [] } };
-  if (ping === 'here') return { text: '@here ', allowedMentions: { parse: ['everyone'] } };
   if (/^\d+$/.test(ping)) return { text: `<@&${ping}> `, allowedMentions: { roles: [ping] } };
-  return { text: '@everyone ', allowedMentions: { parse: ['everyone'] } };
+  if (ping === 'everyone') return { text: '@everyone ', allowedMentions: { parse: ['everyone'] } };
+  return { text: '', allowedMentions: { parse: [] } };
 }
 
 // description: staff-set text under the title (/stream-config description), or empty.
-function liveMessage(platform, stream, description, ping = 'everyone') {
+// quiet: the same person is already live on another platform, so no ping this time.
+function liveMessage(platform, stream, description, ping = 'none', quiet = false) {
   const { label, color } = PLATFORMS[platform];
   const embed = new EmbedBuilder()
     .setColor(color)
-    .setAuthor({ name: `${stream.name} is live on ${label}`, iconURL: stream.avatar, url: stream.url })
+    .setAuthor({ name: `${stream.name} Is Live on ${label}`, iconURL: stream.avatar, url: stream.url })
     .setTitle(stream.title || stream.url)
     .setURL(stream.url)
     .setDescription(description || null);
   if (stream.game) embed.addFields({ name: 'Playing', value: stream.game });
   if (stream.image) embed.setImage(stream.image);
   else if (stream.avatar) embed.setThumbnail(stream.avatar); // TikTok gives no stream preview
-  const { text, allowedMentions } = pingOf(ping);
-  return { content: `${text}${stream.name} is live on ${label}! ${stream.url}`, embeds: [embed], allowedMentions };
+  const { text, allowedMentions } = pingOf(quiet ? 'none' : ping);
+  return { content: text.trim(), embeds: [embed], allowedMentions }; // only the ping goes above the embed
 }
 
-// One check of one platform for one server. `target` = { guildId, login, channel, description, ping, fetchLive? } (fetchLive lets a
+// One check of one platform for one server. `target` = { guildId, login, channel, description, ping, person?, fetchLive?, stateName? (added streamers: streamerState) } (fetchLive lets a
 // caller share one lookup between servers that follow the same streamer). Pings once per broadcast: a new stream id after at
 // least RECONNECT_GRACE_MS offline.
 async function checkLive(platform, target, now = Date.now()) {
   const stream = await (target.fetchLive ?? PLATFORMS[platform].fetchLive)(target.login);
-  const key = stateKey(target.guildId, PLATFORMS[platform].storeKey);
+  const key = stateKey(target.guildId, target.stateName ?? PLATFORMS[platform].storeKey);
   const last = await store().get(key);
+  // `target.person` ties one streamer's accounts together: when one is already live, the other's alert posts without the ping.
+  const personKey = target.person && stateKey(target.guildId, `p:${target.person}`);
+  const person = personKey ? (await store().get(personKey)) ?? {} : {};
+  const otherLive = Object.entries(person).some(([p, at]) => p !== platform && now - at <= RECONNECT_GRACE_MS);
+  const seen = () => personKey && stream && store().set(personKey, { ...person, [platform]: now });
   if (!last) {
     // Very first check for this platform (e.g. just switched on mid-stream): remember it, don't ping.
     await store().set(key, { streamId: stream?.id ?? null, seenLiveAt: stream ? now : 0 });
+    await seen();
     return false;
   }
   if (!stream) return false;
   const announce = stream.id !== last.streamId && now - (last.seenLiveAt || 0) > RECONNECT_GRACE_MS;
   if (announce) {
-    await target.channel.send(liveMessage(platform, stream, target.description, target.ping));
-    console.log(`[streams] Announced ${PLATFORMS[platform].label} stream ${stream.id} (server ${target.guildId})`);
+    await target.channel.send(liveMessage(platform, stream, target.description, target.ping, otherLive));
+    console.log(`[streams] Announced ${PLATFORMS[platform].label} stream ${stream.id} (server ${target.guildId})${otherLive ? ' without a ping' : ''}`);
   }
   await store().set(key, { streamId: stream.id, seenLiveAt: now });
+  await seen();
   return announce;
 }
 
-module.exports = { PLATFORMS, checkLive, liveMessage, getConfig, updateConfig, getDescription, setDescription, forgetStream };
+module.exports = { MAX_STREAMERS, NAME_OK, streamerState, addStreamer, removeStreamer, PLATFORMS, checkLive, liveMessage, getConfig, updateConfig, getDescription, setDescription, forgetStream };

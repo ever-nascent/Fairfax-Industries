@@ -560,7 +560,7 @@ async function view(id, game, name) {
     lines = [split ? `Hand ${game.active + 1}: ${prompt}` : prompt[0].toUpperCase() + prompt.slice(1)];
     buttons = moves(game).map((m) => {
       const cost = extraCost(game, m);
-      const label = cost ? `${MOVE_LABELS[m]} (${fmt(cost)})` : MOVE_LABELS[m];
+      const label = cost ? `${MOVE_LABELS[m]}: ${fmt(cost)}` : MOVE_LABELS[m];
       return [`${BUTTON_ID}:${id}:${m}`, label, m === 'hit' ? ButtonStyle.Primary : ButtonStyle.Secondary];
     });
     footer = `"${pickRandom(PLAY_LINES)}"`;

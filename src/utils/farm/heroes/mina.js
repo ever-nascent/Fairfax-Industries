@@ -108,7 +108,7 @@ class NoxNostra extends Ability {
   }
 
   keep() { return this.bonus; }
-  stackText() { return this.bonus ? `+${+this.bonus.toFixed(1)} bats (most ${this.data.BonusBatsMax})` : null; }
+  stackText() { return this.bonus ? `+${+this.bonus.toFixed(1)} bats, ${this.data.BonusBatsMax} at most` : null; }
 
   grow() { this.bonus = Math.min(this.data.BonusBatsMax, this.bonus + this.data.BonusBatsPerProc); }
 

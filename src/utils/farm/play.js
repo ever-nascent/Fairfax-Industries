@@ -41,7 +41,7 @@ const { HAUNTS } = require('./refresh'); // the Haunt families live with the dow
 const MAX_REJUVS = 3; // like the game's 3 credits per Mid-Boss kill; placeholder until decided
 const FRAME_STEPS = 30; // a snapshot every 3 seconds of fight
 const MAX_FRAMES = 14; // the live message plays back at most this many snapshots (3 s apart on screen)
-const DESCEND_SECONDS = 300; // a /descend room nobody has won by then counts as lost (descent.js)
+const DESCEND_SECONDS = 300; // a /farm descend room nobody has won by then counts as lost (descent.js)
 
 const farm = () => getStore('farm');
 const blankRecord = () => ({ hero: null, heroes: {}, tokens: 0, siegeTokens: [] });
@@ -52,7 +52,7 @@ const heroPart = (mine = {}) => ({
   souls: mine.souls ?? 0, earned: mine.earned ?? 0, tiers: { ...mine.tiers }, items: legendaryOut(itemsOf(mine.items)), legendary: mine.legendary ?? null, legendaries: mine.legendaries ?? (mine.legendary ? [mine.legendary] : []), corrupted: mine.corrupted ?? null,
   imbues: { ...mine.imbues }, egg: mine.egg ?? 0, giftTime: mine.giftTime ?? 0, gifts: { ...mine.gifts }, kept: { ...(mine.glass ? { 'Glass Cannon': mine.glass } : {}), ...mine.kept }, // (`glass`: Glass Cannon's alone, Oct 22)
   cooldowns: { ...mine.cooldowns }, down: { ...mine.down }, clears: { ...mine.clears }, rejuvs: mine.rejuvs ?? 0, buffs: { ...mine.buffs }, bridge: [...(mine.bridge ?? [])],
-  sieged: !!mine.sieged, rebirth: mine.rebirth ?? 0, // has won a siege; the highest /descend ascension it cleared after that (Rebirth, rebirth.js)
+  sieged: !!mine.sieged, rebirth: mine.rebirth ?? 0, // has won a siege; the highest /farm descend ascension it cleared after that (Rebirth, rebirth.js)
 });
 const HERO_KEYS = Object.keys(heroPart());
 const savedPart = (r) => Object.fromEntries(HERO_KEYS.map((k) => [k, r[k]]).filter(([k, v]) => ['earned', 'tiers', 'items'].includes(k) || (v && (typeof v !== 'object' || Object.keys(v).length))));
@@ -155,7 +155,7 @@ const switchHero = (userId, name) => updateFarmUser(userId, (r) => {
 
 // ---- the lanes (the rules are spelled out at LANES in targets.js) ----
 // A Guardian or Walker exists once per lane, so its cooldown and its "down" time are kept under '<key>:<lane>' (its slot); other targets under their key.
-const PER_LANE = new Set([...LANED, 'waves']); // a wave run (`/lane run`) is per lane too, but nothing about it is ever "down" or locked
+const PER_LANE = new Set([...LANED, 'waves']); // a wave run (`/farm lane run`) is per lane too, but nothing about it is ever "down" or locked
 const slotOf = (key, lane) => (PER_LANE.has(key) ? `${key}:${lane}` : key);
 const isDown = (record, key, lane, now = Date.now()) => (record.down?.[`${key}:${lane}`] ?? 0) > now;
 const walkersDown = (record, now = Date.now()) => Object.keys(LANES).filter((lane) => isDown(record, 'walker', lane, now)).length;
@@ -181,12 +181,12 @@ const hauntFile = (family, size) => path.join(ASSETS, 'farm', 'haunts', `${famil
 // `cleared` is how many waves were beaten and every one of them pays. Returns the run:
 //   { key, siege, hero, won, timedOut, cleared (stages beaten), stageNames, seconds, souls, rejuvsUsed, rejuvsEarned,
 //     family: { key, name, size } | null (camps), frames (snapshots to replay), log: [[seconds, text]] }
-const DESCEND_NPC = 0.5; // Monster Rounds' "vs. NPCs" bonuses in /descend, where every enemy is an NPC (halved; hero.js scaleNpc)
+const DESCEND_NPC = 0.5; // Monster Rounds' "vs. NPCs" bonuses in /farm descend, where every enemy is an NPC (halved; hero.js scaleNpc)
 function simulate(heroName, requested, { rng = Math.random, rejuvs = 0, buffs = {}, bridge = [], boons = 0, items = [], tiers = {}, unlocked = 4, corrupted = null, imbues = {}, copies = null, kept = {}, clears = 0, family: wanted, walkersDown: fallen = 0, stages: rooms = null, health = null, healthScale = 1, enhanced = [], fragile = [], tempered = {}, rebirth = 0, tuning = 0, itemCd = {}, aura = 0, lesson = null, allies = [], minions = [], ffa = false, flee = 0, maxSeconds = null, echo = 0, plotArmor = false, venom = false } = {}) {
   const rnd = (n) => Math.floor(rng() * n);
   const isSiege = requested === 'siege';
   const isWaves = requested === 'waves';
-  const isDescend = requested === 'descend'; // a /descend room (descent.js): its own `stages`, the run's health carried in (`health`, a share of max)
+  const isDescend = requested === 'descend'; // a /farm descend room (descent.js): its own `stages`, the run's health carried in (`health`, a share of max)
   const key = requested;
   const target = isSiege || isWaves || isDescend ? null : TARGETS[key];
   const kit = { buffs, bridge, boons, items, tiers, unlocked, corrupted, imbues, copies, kept, healthScale, enhanced, fragile, tempered, rebirth, tuning, itemCd, aura, lesson, npcScale: isDescend ? DESCEND_NPC : 1 };
@@ -194,11 +194,11 @@ function simulate(heroName, requested, { rng = Math.random, rejuvs = 0, buffs = 
   const hero = buildHero(heroName, kit);
   hero.rejuvs = isSiege || isDescend ? rejuvs : 0; // Rejuvs are for the siege and a descent; the Mid-Boss gives them, never takes them
   if (health != null) hero.health = Math.max(1, health * hero.stats.maxHealth);
-  // /descend's hero rooms and the Rift: the Rift's hero flees instead of dying, Sinclair's Assistant, Paige's Plot Armor
+  // /farm descend's hero rooms and the Rift: the Rift's hero flees instead of dying, Sinclair's Assistant, Paige's Plot Armor
   if (flee) hero.fleeAt = flee;
   if (echo) hero.echo = echo;
   if (plotArmor) hero.plotArmor = true;
-  if (venom) hero.venom = true; // Vyper's poisoned weapon (/descend)
+  if (venom) hero.venom = true; // Vyper's poisoned weapon (/farm descend)
   const size = CAMP_SIZE[key];
   // a camp's family: the one its details screen showed (`wanted`), else a random one of its size
   const family = !size ? null : campFamilies(key).includes(wanted) ? wanted : pickRandom(campFamilies(key), rnd);
@@ -237,8 +237,8 @@ function simulate(heroName, requested, { rng = Math.random, rejuvs = 0, buffs = 
     enemies: fight.enemies.map((e, i) => ({ name: label(fight, i), ...(e.fled ? { fled: true } : {}), hp: e.health, max: e.stats.maxHealth, asleep: slept.has(i) || e.has('sleep'), stunned: stunned.has(i) || e.has('stun'), ...(guarded(e) ? { guarded: true } : {}), ...(e.summoner ? { summoned: true } : {}) }))
       .filter((f) => !(f.summoned && f.hp <= 0)), // a fallen trooper leaves the screen (the Patron's waves would fill it)
     ...require('./icons').loadoutOf(hero, fight), // the abilities and items, with stacks and cooldowns
-    ...(allies.length ? { allies: allies.map((a) => ({ name: a.name, hp: a.health, max: a.stats.maxHealth })) } : {}), // a recruited rival (/descend)
-    ...(minions.length ? { minions: minions.map((m) => ({ name: m.name, hp: m.health, max: m.stats.maxHealth })) } : {}), // Rift Troopers, Ghouls, a Mini Turret (/descend)
+    ...(allies.length ? { allies: allies.map((a) => ({ name: a.name, hp: a.health, max: a.stats.maxHealth })) } : {}), // a recruited rival (/farm descend)
+    ...(minions.length ? { minions: minions.map((m) => ({ name: m.name, hp: m.health, max: m.stats.maxHealth })) } : {}), // Rift Troopers, Ghouls, a Mini Turret (/farm descend)
     log: lastWarp && !log.slice(-4).includes(lastWarp) ? [lastWarp, ...log.slice(-3)] : log.slice(-4),
   });
   const watch = (fight, stage, phase) => {
@@ -595,10 +595,10 @@ function targetEnemies(record, key, { family, now = Date.now() } = {}) {
     if (fam) { e.stats.special = specialFor(fam, e.name === 'Small Haunt'); e.name = `${familyName(fam)} (${e.name.split(' ')[0]})`; }
     return strengthen(e, clears, key);
   });
-  return { sections: [{ units }], note: fam ? 'Every Haunt rolls a trait when the fight starts (Armored, Warded, Ironclad, Brittle or none), which moves its resists.' : null };
+  return { sections: [{ units }], note: fam ? 'Every Haunt rolls a trait when the fight starts: Armored, Warded, Ironclad, Brittle or none. The trait moves its resists.' : null };
 }
 
-// Rebirth (rebirth.js), inside a record update: `hero` cleared /descend on `ascension`. Counts only once the hero has won a siege, from Ascension 11, and
+// Rebirth (rebirth.js), inside a record update: `hero` cleared /farm descend on `ascension`. Counts only once the hero has won a siege, from Ascension 11, and
 // only above its previous best. Returns { from, to } (ranks) when the rank rose, { locked: true } when a siege win is missing, else null.
 function noteRebirth(r, hero, ascension) {
   if (ascension < REBIRTH_FIRST) return null;

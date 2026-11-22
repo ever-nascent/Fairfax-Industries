@@ -5,31 +5,44 @@ const { setTimeout: sleep } = require('node:timers/promises');
 
 const WIKI_GAP_MS = Number(process.env.WIKI_GAP_MS ?? 1000);
 const RETRY_WAITS_MS = (process.env.WIKI_RETRY_WAITS_MS ?? '10000,30000').split(',').map(Number);
-const AGAIN = new Set([403, 429, 500, 502, 503, 504]);
+const RETRY_STATUSES = new Set([403, 429, 500, 502, 503, 504]);
 
-let last = 0;
+let lastRequestAt = 0;
+
+// Waits until WIKI_GAP_MS has passed since the last request, then marks this one as the last.
+async function waitForTurn() {
+  const waitMs = lastRequestAt + WIKI_GAP_MS - Date.now();
+  if (waitMs > 0) await sleep(waitMs);
+  lastRequestAt = Date.now();
+}
+
+// One request: { response } when the wiki answered, { fetchError } when it didn't.
+async function fetchOnce(url, userAgent, timeoutMs) {
+  try {
+    const response = await fetch(url, { headers: { 'User-Agent': userAgent }, signal: AbortSignal.timeout(timeoutMs) });
+    return { response, fetchError: null };
+  } catch (error) {
+    return { response: null, fetchError: error };
+  }
+}
+
+// The wiki's Response for `url`. After the last retry it hands back the refused Response, or throws if the wiki never answered.
 async function wikiFetch(url, { userAgent, timeoutMs = 60_000 } = {}) {
   for (let attempt = 0; ; attempt++) {
-    const wait = last + WIKI_GAP_MS - Date.now();
-    if (wait > 0) await sleep(wait);
-    last = Date.now();
-    let res = null;
-    let error = null;
-    try {
-      res = await fetch(url, { headers: { 'User-Agent': userAgent }, signal: AbortSignal.timeout(timeoutMs) });
-    } catch (e) {
-      error = e;
-    }
-    if (res && !AGAIN.has(res.status)) return res;
+    await waitForTurn();
+    const { response, fetchError } = await fetchOnce(url, userAgent, timeoutMs);
+    if (response && !RETRY_STATUSES.has(response.status)) return response;
     if (attempt >= RETRY_WAITS_MS.length) {
-      if (res) return res;
-      throw error;
+      if (response) return response;
+      throw fetchError;
     }
-    const after = Number(res?.headers.get('retry-after')) * 1000;
-    const pause = Math.max(RETRY_WAITS_MS[attempt], Number.isFinite(after) ? after : 0);
-    await res?.body?.cancel().catch(() => {});
-    console.log(`  deadlock.wiki ${res ? `answered ${res.status}` : `didn't answer (${error.message})`}; trying again in ${Math.round(pause / 1000)} s`);
-    await sleep(pause);
+
+    const retryAfterMs = Number(response?.headers.get('retry-after')) * 1000;
+    const pauseMs = Math.max(RETRY_WAITS_MS[attempt], Number.isFinite(retryAfterMs) ? retryAfterMs : 0);
+    await response?.body?.cancel().catch(() => {});
+    const whatHappened = response ? `answered ${response.status}` : `didn't answer (${fetchError.message})`;
+    console.log(`  deadlock.wiki ${whatHappened}; trying again in ${Math.round(pauseMs / 1000)} s`);
+    await sleep(pauseMs);
   }
 }
 

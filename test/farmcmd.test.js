@@ -7,10 +7,12 @@ const { getUser } = require('../src/utils/economy/xp');
 const { getFarmUser, chooseHero, play, simulate, cooldownLeft, updateFarmUser: changeRecord } = require('../src/utils/farm/play');
 const views = require('../src/utils/farm/views');
 const routes = require('../src/components/farm');
-const base = require('../src/commands/farm/base');
-const jungle = require('../src/commands/farm/jungle');
-const lane = require('../src/commands/farm/lane');
-const siegeCommand = require('../src/commands/farm/siege');
+const farm = require('../src/commands/farm/farm');
+// one part of /farm, called like a command of its own: part('jungle') runs /farm jungle <sub>, part(null, 'base') runs /farm base
+const part = (groupName, subcommandName) => ({ execute: (interaction) => farm.execute({ ...interaction, options: { ...interaction.options, getSubcommandGroup: () => groupName, getSubcommand: () => subcommandName ?? interaction.options.getSubcommand() } }) });
+const [base, siegeCommand, jungle, lane] = [part(null, 'base'), part(null, 'siege'), part('jungle'), part('lane')];
+const farmOptions = farm.data.toJSON().options;
+const group = (groupName) => farmOptions.find((option) => option.name === groupName);
 const { roam } = require('../src/utils/farm/roam');
 const { buildHero } = require('../src/utils/farm/hero');
 
@@ -90,13 +92,13 @@ test('a defeated enemy shows "Down" in red (an ansi code block)', () => {
   assert.ok(values.includes('```ansi\n\u001b[31mDown\u001b[0m\n```'));
 });
 
-test('the commands: /base, /jungle (camp, roam, midboss), /lane (guardian, walker), /siege', async () => {
-  const names = (c) => c.data.toJSON().options?.map((o) => o.name);
-  assert.deepStrictEqual([base, jungle, lane, siegeCommand].map((c) => c.data.name), ['base', 'jungle', 'lane', 'siege']);
-  assert.deepStrictEqual(names(jungle), ['camp', 'roam', 'midboss']);
-  assert.deepStrictEqual(names(lane), ['guardian', 'walker', 'wave']);
+test('the commands: /farm base, /farm jungle (camp, roam, midboss), /farm lane (guardian, walker), /farm siege', async () => {
+  const names = (groupName) => group(groupName).options.map((subcommand) => subcommand.name);
+  assert.deepStrictEqual(farmOptions.map((option) => option.name), ['base', 'siege', 'hero', 'jungle', 'lane', 'descend']);
+  assert.deepStrictEqual(names('jungle'), ['camp', 'roam', 'midboss']);
+  assert.deepStrictEqual(names('lane'), ['guardian', 'walker', 'wave']);
   assert.strictEqual(await (async () => { const i = fake('cmd0'); await chooseHero('cmd0', 'Haze'); await lane.execute({ ...i, ...sub('wave', 'park') }); return i.log.at(-1)[1].embeds[0].toJSON().title; })(), 'Park Waves');
-  assert.deepStrictEqual(jungle.data.toJSON().options[0].options[0].choices.map((c) => c.value), [1, 2, 3]);
+  assert.deepStrictEqual(group('jungle').options[0].options[0].choices.map((c) => c.value), [1, 2, 3]);
   const id = 'cmd1';
   const blank = fake(id);
   await lane.execute({ ...blank, ...sub('walker') });
@@ -110,7 +112,7 @@ test('the commands: /base, /jungle (camp, roam, midboss), /lane (guardian, walke
   assert.strictEqual(await title(jungle, 'midboss'), 'Mid-Boss');
   assert.strictEqual(await title(lane, 'guardian', 'broadway'), 'Broadway Guardian');
   assert.strictEqual(await title(lane, 'walker', 'park'), 'Park Walker');
-  assert.deepStrictEqual(lane.data.toJSON().options[0].options[0].choices.map((c) => c.value), ['york', 'broadway', 'park']);
+  assert.deepStrictEqual(group('lane').options[0].options[0].choices.map((c) => c.value), ['york', 'broadway', 'park']);
   assert.strictEqual(await title(siegeCommand), 'Base Siege');
   const details = await open(lane, 'walker', 'york');
   assert.deepStrictEqual(details.components.at(-2).toJSON().components.map((b) => [b.label, !!b.disabled]), [['Send', true], ['Your Build', false], ['Back', false]], "locked: York's Guardian is still up");
@@ -147,7 +149,7 @@ test("only the owner can use a member's buttons", async () => {
   const other = fake('intruder', 'farm_back:owner');
   await route('Back button').execute(other);
   assert.strictEqual(other.log[0][0], 'reply');
-  assert.match(other.log[0][1].content, /^Only <@owner> can go back on this screen\. Open your own farm with `\/base`\.$/);
+  assert.match(other.log[0][1].content, /^Only <@owner> can go back on this screen\. Open your own farm with `\/farm base`\.$/);
   // each button says what it does, never one line for the whole farm
   const said = [];
   for (const [label, id] of [['Send button', 'farm_send:owner:small-camp'], ['Buy item', 'farm_buy:owner:weapon:1:Extra Health'], ['Rival Walk Away button', 'farm_walk:owner:Haze'], ['Descend fight button', 'farm_dfight:owner:1'], ['Descend abandon button', 'farm_dquit:owner:yes']]) {
@@ -157,7 +159,7 @@ test("only the owner can use a member's buttons", async () => {
     said.push(i.log[0][1].content);
   }
   assert.strictEqual(new Set(said).size, said.length, said.join(' | '));
-  assert.match(said[3], /fight this room\. Start your own descent with `\/descend run`/);
+  assert.match(said[3], /fight this room\. Start your own descent with `\/farm descend run`/);
   // the build buttons are for anyone: the owner's build, privately and read-only
   await chooseHero('owner', 'Haze');
   const peek = fake('intruder', 'farm_herocard:owner');
@@ -598,7 +600,7 @@ test('Character Unlock Token: each hero earns one from its first siege win, and 
   checkLimits(views.tokenView('Abrams'), 'token message');
 });
 
-test('item shop: the /base dropdown opens it, every tab fits the limits, buying and selling redraw their tab', async () => {
+test('item shop: the /farm base dropdown opens it, every tab fits the limits, buying and selling redraw their tab', async () => {
   const id = 'cmd-shop';
   await chooseHero(id, 'Haze');
   await giveSouls(id, 100000);
@@ -811,8 +813,8 @@ test('View Enemy Build: target screens, the siege, a camp and a waiting rival ea
   } finally { setCooldowns(true); }
 });
 
-test('/hero unlock opens the Unlock Hero screen; /hero view the hero screen; no hero yet, the first pick', async () => {
-  const hero = require('../src/commands/farm/hero');
+test('/farm hero unlock opens the Unlock Hero screen; /farm hero view the hero screen; no hero yet, the first pick', async () => {
+  const hero = part('hero');
   const run = async (id, name) => { const i = fake(id, '', sub(name)); await hero.execute(i); return i.log.at(-1)[1].embeds[0].toJSON().title; };
   assert.strictEqual(await run('hero-unlock-new', 'unlock'), 'Pick Your Hero');
   await chooseHero('hero-unlock-1', 'Haze');

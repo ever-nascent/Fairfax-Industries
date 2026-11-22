@@ -134,7 +134,7 @@ class BulletDance extends Ability {
   }
 }
 
-// What the hero pick (/base) shows: each ability's general description, in slot order (the 4th is her Ultimate).
+// What the hero pick (/farm base) shows: each ability's general description, in slot order (the 4th is her Ultimate).
 // written by hand from the wiki's ability text; the wiki has no short form to read. No pronouns, on purpose.
 const info = [
   ['Sleep Dagger', 'Throws a dagger that damages and puts the target to sleep. Throwing it does not break invisibility.'],

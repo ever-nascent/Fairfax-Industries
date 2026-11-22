@@ -1,34 +1,51 @@
-// /item's Details / Enhanced / Corrupted buttons and the View Upgrade Tree dropdown. Button routes: each route has `matches` (is this click mine? usually by the customId prefix) and `execute`. components/index.js lists every route file.
+// /item's Details / Enhanced / Corrupted buttons and the View Upgrade Tree dropdown.
+// Button routes: each route has `matches` and `execute`. `matches` says whether a click is the
+// route's own, usually by the customId prefix. components/index.js lists every route file.
 // Whoever ran /item switches the message; anyone else gets the page they pressed privately.
 const { MessageFlags } = require('discord.js');
 const { ITEM_VIEW_ID, TREE_ID, resolve, itemView } = require('../utils/farm/itemInfo');
 
-// The buttons carry the item's name; the dropdown carries it as the picked value and opens that item's Details.
+// The buttons carry the item's name; the dropdown carries it as the picked value and opens that
+// item's Details.
 async function onView(interaction) {
-  const [, view, userId, ...name] = interaction.customId.split(':'); // item names have no ':' but split anyway
-  return show(interaction, name.join(':'), view, userId);
+  // item names have no ':' but split anyway
+  const [, viewName, ownerId, ...nameParts] = interaction.customId.split(':');
+  return showItemPage(interaction, nameParts.join(':'), viewName, ownerId);
 }
-const onTree = (interaction) => show(interaction, interaction.values[0], 'details', interaction.customId.split(':')[1]);
+const onTree = (interaction) => {
+  const [, ownerId] = interaction.customId.split(':');
+  return showItemPage(interaction, interaction.values[0], 'details', ownerId);
+};
 
-async function show(interaction, name, view, userId) {
-  const card = resolve(name);
-  if (!card) return interaction.reply({ content: 'That item is gone from the game data.', flags: MessageFlags.Ephemeral });
-  const mine = interaction.user.id === userId;
-  const payload = await itemView(card, view, userId);
-  return mine ? interaction.update({ ...payload, attachments: [] }) : interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+// Shows one view of an item: switches the /item message for the member who ran it, or replies
+// privately to anyone else.
+async function showItemPage(interaction, itemName, viewName, ownerId) {
+  const card = resolve(itemName);
+  if (!card) {
+    return interaction.reply({
+      content: 'That item is gone from the game data.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+  const isOwner = interaction.user.id === ownerId;
+  const itemPage = await itemView(card, viewName, ownerId);
+  if (isOwner) return interaction.update({ ...itemPage, attachments: [] });
+  return interaction.reply({ ...itemPage, flags: MessageFlags.Ephemeral });
 }
 
 module.exports = [
   {
     name: 'item',
     label: 'Item view button',
-    matches: (interaction) => interaction.isButton() && interaction.customId.startsWith(`${ITEM_VIEW_ID}:`),
+    matches: (interaction) =>
+      interaction.isButton() && interaction.customId.startsWith(`${ITEM_VIEW_ID}:`),
     execute: onView,
   },
   {
     name: 'item',
     label: 'View Upgrade Tree dropdown',
-    matches: (interaction) => interaction.isStringSelectMenu() && interaction.customId.startsWith(`${TREE_ID}:`),
+    matches: (interaction) =>
+      interaction.isStringSelectMenu() && interaction.customId.startsWith(`${TREE_ID}:`),
     execute: onTree,
   },
 ];

@@ -18,8 +18,9 @@ const NAMES = [
 // slug = file name and emoji name, like setup.py: "Mo & Krill" -> mo_krill
 const slugOf = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 const HEROES = NAMES.map((name) => ({ name, slug: slugOf(name) }));
-const bySlug = new Map(HEROES.map((h) => [h.slug, h]));
-const getHero = (slug) => bySlug.get(slug) ?? null;
+const heroBySlug = new Map(HEROES.map((hero) => [hero.slug, hero]));
+// The hero with this slug, or null when there is none.
+const getHero = (slug) => heroBySlug.get(slug) ?? null;
 
 // Hand-picked colours win over the sampled ones: { slug: '#rrggbb' }. Empty until one needs fixing.
 const COLOR_OVERRIDES = {};
@@ -28,85 +29,118 @@ const renderPath = (slug) => path.join(ASSETS, 'heroes', 'full body', `${slug}.p
 const iconPath = (slug) => path.join(ASSETS, 'heroes', `${slug}.png`);
 
 // Loaded once per hero and style: { image, isRender, color }.
-const cache = new Map();
+const artCache = new Map();
 
 // The full-body files are ~1440 px tall (~10 MB each once decoded); the card draws them ~345 px tall,
 // so keep a 400 px copy in memory instead.
 function shrink(image, height = 400) {
   if (image.height <= height) return image;
-  const c = createCanvas(Math.round(image.width * (height / image.height)), height);
-  c.getContext('2d').drawImage(image, 0, 0, c.width, c.height);
-  return c;
+  const canvas = createCanvas(Math.round(image.width * (height / image.height)), height);
+  canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas;
 }
 
+// The hero's art for a Shop card: { image, isRender, color }. Loaded from disk the first time, then kept in memory.
+// The icon stands in when the full-body render is missing.
 async function heroArt(slug, style = 'portrait') {
-  const key = `${slug}:${style}`;
-  if (!cache.has(key)) {
-    const isRender = style === 'portrait' && fs.existsSync(renderPath(slug));
-    const image = shrink(await loadImage(isRender ? renderPath(slug) : iconPath(slug)));
-    cache.set(key, { image, isRender, color: COLOR_OVERRIDES[slug] ?? sampleColor(image) });
-  }
-  return cache.get(key);
+  const cacheKey = `${slug}:${style}`;
+  if (artCache.has(cacheKey)) return artCache.get(cacheKey);
+
+  const isRender = style === 'portrait' && fs.existsSync(renderPath(slug));
+  const image = shrink(await loadImage(isRender ? renderPath(slug) : iconPath(slug)));
+  artCache.set(cacheKey, { image, isRender, color: COLOR_OVERRIDES[slug] ?? sampleColor(image) });
+  return artCache.get(cacheKey);
 }
 
-function rgbToHsl(r, g, b) {
-  r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  if (max === min) return [0, 0, l];
-  const d = max - min;
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  const h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return [h / 6, s, l];
+// Where the hue sits on the colour wheel, from 0 to 6, for a colour whose strongest channel is `max`.
+function hueSextant(red, green, blue, max, spread) {
+  if (max === red) return (green - blue) / spread + (green < blue ? 6 : 0);
+  if (max === green) return (blue - red) / spread + 2;
+  return (red - green) / spread + 4;
 }
 
-function hslToHex(h, s, l) {
-  const f = (n) => {
-    const k = (n + h * 12) % 12;
-    const a = s * Math.min(l, 1 - l);
-    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+// [hue, saturation, lightness], each from 0 to 1, for red, green and blue from 0 to 255.
+function rgbToHsl(red255, green255, blue255) {
+  const red = red255 / 255;
+  const green = green255 / 255;
+  const blue = blue255 / 255;
+  const max = Math.max(red, green, blue);
+  const min = Math.min(red, green, blue);
+  const lightness = (max + min) / 2;
+  if (max === min) return [0, 0, lightness];
+  const spread = max - min;
+  const saturation = lightness > 0.5 ? spread / (2 - max - min) : spread / (max + min);
+  return [hueSextant(red, green, blue, max, spread) / 6, saturation, lightness];
+}
+
+// '#rrggbb' for a hue, saturation and lightness that each run from 0 to 1.
+function hslToHex(hue, saturation, lightness) {
+  const chroma = saturation * Math.min(lightness, 1 - lightness);
+  const channel = (offset) => {
+    const wheelPosition = (offset + hue * 12) % 12;
+    return Math.round(255 * (lightness - chroma * Math.max(-1, Math.min(wheelPosition - 3, 9 - wheelPosition, 1))));
   };
-  return `#${[f(0), f(8), f(4)].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  const hexPair = (channelValue) => channelValue.toString(16).padStart(2, '0');
+  return `#${[channel(0), channel(8), channel(4)].map(hexPair).join('')}`;
+}
+
+const HUE_BIN_COUNT = 36;
+const SAMPLE_SIZE = 64;
+
+// The image's colourful pixels sorted into hue bins. Each bin holds its total weight and its weighted red, green and blue.
+function fillHueBins(pixels) {
+  const hueBins = Array.from({ length: HUE_BIN_COUNT }, () => ({ weight: 0, red: 0, green: 0, blue: 0 }));
+  for (let byteIndex = 0; byteIndex < pixels.length; byteIndex += 4) {
+    if (pixels[byteIndex + 3] < 200) continue; // transparent background
+    const [red, green, blue] = [pixels[byteIndex], pixels[byteIndex + 1], pixels[byteIndex + 2]];
+    const [hue, saturation, lightness] = rgbToHsl(red, green, blue);
+    // favour saturated mid-tones over greys, black, white
+    const weight = saturation * saturation * (1 - Math.abs(2 * lightness - 1));
+    const hueBin = hueBins[Math.floor(hue * HUE_BIN_COUNT) % HUE_BIN_COUNT];
+    hueBin.weight += weight;
+    hueBin.red += red * weight;
+    hueBin.green += green * weight;
+    hueBin.blue += blue * weight;
+  }
+  return hueBins;
+}
+
+// The heaviest bin, counting half of each neighbour so a hue split across two bins still wins.
+function heaviestHueBin(hueBins) {
+  const neighbour = (binIndex, step) => hueBins[(binIndex + HUE_BIN_COUNT + step) % HUE_BIN_COUNT];
+  let bestIndex = 0;
+  let bestScore = -1;
+  hueBins.forEach((hueBin, binIndex) => {
+    const score = neighbour(binIndex, -1).weight / 2 + hueBin.weight + neighbour(binIndex, 1).weight / 2;
+    if (score > bestScore) [bestIndex, bestScore] = [binIndex, score];
+  });
+  return hueBins[bestIndex];
 }
 
 // The art's main colour: the most common hue among its colourful pixels (greys count little),
 // then brightened/saturated enough to read as a bar and flask liquid on the dark card.
 function sampleColor(image) {
-  const size = 64;
-  const c = createCanvas(size, size);
-  const g = c.getContext('2d');
-  g.drawImage(image, 0, 0, size, size);
-  const px = g.getImageData(0, 0, size, size).data;
-  const BINS = 36;
-  const bins = Array.from({ length: BINS }, () => ({ w: 0, r: 0, g: 0, b: 0 }));
-  for (let i = 0; i < px.length; i += 4) {
-    if (px[i + 3] < 200) continue; // transparent background
-    const [h, s, l] = rgbToHsl(px[i], px[i + 1], px[i + 2]);
-    const w = s * s * (1 - Math.abs(2 * l - 1)); // favour saturated mid-tones over greys, black, white
-    const bin = bins[Math.floor(h * BINS) % BINS];
-    bin.w += w;
-    bin.r += px[i] * w;
-    bin.g += px[i + 1] * w;
-    bin.b += px[i + 2] * w;
-  }
-  // Smooth over neighbouring hue bins so a hue split across two bins still wins.
-  let best = 0;
-  let bestScore = -1;
-  bins.forEach((_, i) => {
-    const score = bins[(i + BINS - 1) % BINS].w / 2 + bins[i].w + bins[(i + 1) % BINS].w / 2;
-    if (score > bestScore) [best, bestScore] = [i, score];
-  });
-  const b = bins[best];
-  if (!b.w) return '#6aa98a'; // no colour at all: the plain card's green
-  const [h, s, l] = rgbToHsl(b.r / b.w, b.g / b.w, b.b / b.w);
-  return hslToHex(h, Math.max(s, 0.45), Math.min(Math.max(l, 0.5), 0.65));
+  const canvas = createCanvas(SAMPLE_SIZE, SAMPLE_SIZE);
+  const context = canvas.getContext('2d');
+  context.drawImage(image, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+  const pixels = context.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data;
+
+  const mainBin = heaviestHueBin(fillHueBins(pixels));
+  if (!mainBin.weight) return '#6aa98a'; // no colour at all: the plain card's green
+  const [hue, saturation, lightness] = rgbToHsl(
+    mainBin.red / mainBin.weight,
+    mainBin.green / mainBin.weight,
+    mainBin.blue / mainBin.weight,
+  );
+  return hslToHex(hue, Math.max(saturation, 0.45), Math.min(Math.max(lightness, 0.5), 0.65));
 }
 
 // The hero's server emoji (uploaded by `setup.py hero-emojis`), for select menu options.
+// Undefined when no server has one.
 function heroEmoji(guild, slug) {
-  const e = require('./guild').emojiNamed(guild, slug); // the member's server, else Fairfax (where the emojis live)
-  return e ? { id: e.id, name: e.name } : undefined;
+  // the member's server, else Fairfax (where the emojis live)
+  const emoji = require('./guild').emojiNamed(guild, slug);
+  return emoji ? { id: emoji.id, name: emoji.name } : undefined;
 }
 
 module.exports = { HEROES, getHero, heroArt, heroEmoji };

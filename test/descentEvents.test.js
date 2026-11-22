@@ -175,7 +175,7 @@ test("a run that fights the Hidden King meets his amber troopers; the Archmother
   assert.doesNotMatch(pics('archmother'), /amber/);
 });
 
-test('/descend stats: records and counters, within Discord limits', async () => {
+test('/farm descend stats: records and counters, within Discord limits', async () => {
   const V = require('../src/utils/farm/descentViews');
   const record = { hero: 'Haze', heroes: { Haze: {} }, descentAscension: 3, descentClears: 2, descentCleared: 2, bestDescent: { hero: 'Haze', rooms: 40, ascension: 2 }, descentBest: { Haze: 40, Abrams: 12 },
     descentStats: { runs: 9, deaths: 6, abandoned: 1, rooms: 180, bosses: 30, rivals: 4, events: 11, killedBy: { Walker: 3, Sharpshooter: 2, Abrams: 1 } } };

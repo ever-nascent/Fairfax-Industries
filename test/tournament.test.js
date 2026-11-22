@@ -2,11 +2,12 @@
 process.env.DATA_DIR = require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'fairfax-test-'));
 const test = require('./group')(__filename);
 const assert = require('node:assert');
-const { PermissionsBitField, PermissionFlagsBits } = require('discord.js');
+const { Collection, PermissionsBitField, PermissionFlagsBits } = require('discord.js');
 const T = require('../src/utils/server/tournaments');
 const command = require('../src/commands/general/tournament');
 const config = require('../src/commands/admin/tournament-config');
 const routes = require('../src/components/tournament');
+const W = require('../src/utils/server/tournamentCreate');
 
 const NOW = Date.parse('2026-11-15T12:00:00Z');
 const base = { name: 'Fairfax Cup', format: 'single', seeding: 'rank', teamSize: 6, teamCap: 8, closesAt: NOW + 86_400_000, reviewChannelId: 'rev', signupChannelId: 'sign', createdBy: 'u1' };
@@ -77,55 +78,65 @@ test('the sign-up embed: fields, rank limit wording, the button closes with sign
   );
 });
 
-// A stand-in for a /tournament create interaction.
-function createInteraction(values, { perms = [PermissionFlagsBits.ManageGuild], sendFails = false } = {}) {
+// /tournament create is a private checklist card (utils/server/tournamentCreate.js). Its draft, all answered:
+const draft = { name: 'Winter Cup', format: 'double', seeding: 'random', teamSize: 6, substitutes: 1, teamCap: 16, closesAt: Date.UTC(2099, 0, 1, 18), utcOffset: -5,
+  minRank: null, maxRank: null, signupChannelId: 'here', reviewChannelId: 'rev', matchChannelId: null, teamChannels: false, pingMinutes: 30, previewed: true };
+// A stand-in for the click on Post It.
+function postClick({ sendFails = false, perms = ['ManageRoles', 'ManageChannels'], blind = [] } = {}) {
   const sent = [];
-  const channel = { id: 'here', toString: () => '<#here>', send: async (payload) => { if (sendFails) throw new Error('Missing Access'); sent.push(payload); return { id: 'msg1' }; } };
-  const get = (name) => values[name] ?? null;
-  const i = {
-    ...member([], perms), user: { id: 'u1' }, channel, sent, replies: [],
-    options: { getSubcommand: () => 'create', getString: get, getInteger: get, getNumber: get, getBoolean: get, getChannel: (name) => (values[name] ? { id: values[name], toString: () => `<#${values[name]}>` } : null) },
-    reply: async (payload) => i.replies.push(payload),
-    deferReply: async () => {},
-    editReply: async (payload) => i.replies.push(payload),
-  };
-  return i;
+  const permissionsFor = (id) => () => ({ has: () => !blind.includes(id) });
+  const channel = { id: 'here', toString: () => '<#here>', permissionsFor: permissionsFor('here'), send: async (payload) => { if (sendFails) throw new Error('Missing Access'); sent.push(payload); return { id: 'msg1' }; } };
+  const me = { permissions: { has: (p) => perms.some((name) => PermissionFlagsBits[name] === p) } };
+  return { guildId: 'g1', user: { id: 'u1' }, guild: { members: { me }, channels: { cache: new Map([['here', channel], ['rev', { id: 'rev', permissionsFor: permissionsFor('rev') }]]) } }, sent };
 }
-const text = (i) => JSON.stringify(i.replies.at(-1).embeds[0].toJSON());
-const input = { name: 'Winter Cup', format: 'double', seeding: 'random', 'team-size': 6, 'team-cap': 16, closes: '2099-01-01 18:00', 'review-channel': 'rev' };
 
-test('/tournament create: organizers only; posts the embed and saves its message; a failed post leaves nothing', async () => {
-  const stranger = createInteraction(input, { perms: [] });
+test('/tournament create: organizers only; the card, every section and the preview fit Discord; Post It saves and posts, and a failed post leaves nothing', async () => {
+  const replies = [];
+  const stranger = { ...member([], []), user: { id: 'u2' }, options: { getSubcommand: () => 'create' }, reply: async (p) => replies.push(p) };
   await command.execute(stranger);
-  assert.ok(text(stranger).includes('Only tournament organizers'));
-  assert.strictEqual(stranger.sent.length, 0);
+  assert.ok(JSON.stringify(replies[0].embeds[0].toJSON()).includes('Only tournament organizers'));
 
-  const ok = createInteraction(input);
-  await command.execute(ok);
+  const id = (...parts) => ['tcreate', 'r', ...parts].join(':');
+  const empty = { ...draft, name: null, format: null, teamCap: null, closesAt: null, reviewChannelId: null, previewed: false };
+  for (const d of [empty, draft]) {
+    const card = W.cardView({ ...d, name: 'Winter Cup' }, id);
+    for (const r of card.components) assert.doesNotThrow(() => r.toJSON());
+    assert.strictEqual(card.components[1].toJSON().components[0].disabled, d === empty, 'Preview waits for all four sections');
+    assert.strictEqual(card.embeds[0].toJSON().footer.text, `${d === empty ? 0 : 4} of 4 set`);
+    for (const s of W.SECTIONS) {
+      const view = W.sectionView(d, s.key, id);
+      assert.ok(view.components.length <= 5, s.key);
+      for (const r of view.components) assert.doesNotThrow(() => r.toJSON(), s.key);
+    }
+  }
+  assert.ok(!W.SECTIONS.find((s) => s.key === 'signups').done({ ...draft, minRank: 'Oracle', maxRank: 'Seeker' }), 'lowest above highest is refused');
+  const preview = W.previewView(draft, id);
+  assert.strictEqual(preview.embeds[0].toJSON().title, 'Winter Cup');
+  for (const r of preview.components) assert.doesNotThrow(() => r.toJSON());
+
+  const blocked = postClick({ perms: [], blind: ['rev'] });
+  const missing = await W.post(blocked, { ...draft, teamChannels: true });
+  assert.deepStrictEqual(missing.retry.map((x) => x.split(':**')[0]), ['**<#rev>', '**Manage Roles', '**Manage Channels'], 'nothing is posted while the Bot is missing access');
+  assert.strictEqual(blocked.sent.length, 0);
+  assert.strictEqual(W.previewView(draft, id, missing.retry).embeds[1].toJSON().fields.at(-1).name, 'Fix These Before Posting');
+  assert.deepStrictEqual((await W.post(postClick({ perms: ['ManageRoles'] }), { ...draft, teamChannels: false, name: 'No Channels Cup' })).retry ?? [], [], 'Manage Channels is only needed with Team Channels');
+
+  const ok = postClick();
+  assert.ok((await W.post(ok, draft)).done.includes('Winter Cup'));
   assert.strictEqual(ok.sent.length, 1);
-  const id = ok.sent[0].components[0].toJSON().components[0].custom_id.split(':')[1];
-  const saved = await T.getTournament(id);
-  assert.deepStrictEqual([saved.name, saved.format, saved.messageId, saved.signupChannelId, saved.reviewChannelId], ['Winter Cup', 'double', 'msg1', 'here', 'rev']);
-  assert.ok(text(ok).includes('Winter Cup') && text(ok).includes('Double Elimination'));
+  const tid = ok.sent[0].components[0].toJSON().components[0].custom_id.split(':')[1];
+  const saved = await T.getTournament(tid);
+  assert.deepStrictEqual([saved.name, saved.format, saved.messageId, saved.signupChannelId, saved.reviewChannelId, saved.substitutes], ['Winter Cup', 'double', 'msg1', 'here', 'rev', 1]);
+  assert.ok((await W.post(postClick(), draft)).retry.includes('already running'), 'the name is taken now');
 
-  const badTime = createInteraction({ ...input, name: 'Bad', closes: 'soon' });
-  await command.execute(badTime);
-  assert.ok(text(badTime).includes('could not read that time'));
-
-  const failed = createInteraction({ ...input, name: 'Spring Cup' }, { sendFails: true });
-  await command.execute(failed);
-  assert.ok(text(failed).includes('could not post'));
-  const again = createInteraction({ ...input, name: 'Spring Cup' });
-  await command.execute(again);
-  assert.strictEqual(again.sent.length, 1, 'the name is free again after a failed post');
+  const failed = postClick({ sendFails: true });
+  assert.ok((await W.post(failed, { ...draft, name: 'Spring Cup' })).retry.includes('could not post'));
+  assert.ok((await W.post(postClick(), { ...draft, name: 'Spring Cup' })).done, 'the name is free again after a failed post');
 });
 
 test('the commands fit Discord and the Sign Up button answers', async () => {
   assert.doesNotThrow(() => command.data.toJSON());
   assert.doesNotThrow(() => config.data.toJSON());
-  const create = command.data.toJSON().options[0].options;
-  assert.ok(create.length <= 25);
-  assert.ok(create.findIndex((o) => !o.required) > create.findLastIndex((o) => o.required), 'required options come first');
   const replies = [];
   const click = (customId) => ({ isButton: () => true, customId, reply: async (p) => replies.push(p.embeds[0].toJSON().description) });
   assert.ok(routes[0].matches(click('tournament_signup:x')));
@@ -220,11 +231,14 @@ test('remove, leave, transfer; a member who leaves the server', async () => {
 });
 
 // A stand-in server: remembers the roles and channels made, deleted and given.
+// The team panel's Recent Activity, as last edited.
+const activity = (channel) => channel.edited.embeds[0].toJSON().fields.find((f) => f.name === 'Recent Activity').value;
+
 function fakeGuild(id) {
   const log = [];
   let n = 0;
   const thing = (kind, options, extra = {}) => {
-    const x = { id: `${kind}${++n}`, name: options.name, options, sent: [], ...extra, delete: async () => { log.push(`delete ${x.id}`); guild.channels.cache.delete(x.id); guild.roles.cache.delete(x.id); } };
+    const x = { id: `${kind}${++n}`, name: options.name, options, sent: [], ...extra, setName: async (to) => { log.push(`rename ${x.id} ${to}`); x.name = to; }, delete: async () => { log.push(`delete ${x.id}`); guild.channels.cache.delete(x.id); guild.roles.cache.delete(x.id); } };
     return x;
   };
   const guild = {
@@ -234,7 +248,7 @@ function fakeGuild(id) {
     channels: {
       cache: new Map(),
       create: async (o) => {
-        const c = thing('chan', o, { children: { cache: new Map() }, send: async (p) => { c.sent.push(p); return { id: `msg${++n}`, delete: async () => log.push('delete invite') }; }, messages: { fetch: async (mid) => ({ id: mid, edit: async (p) => { c.edited = p; }, delete: async () => log.push(`delete ${mid}`) }) } });
+        const c = thing('chan', o, { children: { cache: new Map() }, permissionsFor: () => ({ has: () => !c.noSend }), send: async (p) => { c.sent.push(p); return { id: `msg${++n}`, pin: async () => {}, delete: async () => log.push('delete invite') }; }, messages: { fetch: async (mid) => (typeof mid === 'string' ? { id: mid, pinned: true, edit: async (p) => { c.edited = p; }, delete: async () => log.push(`delete ${mid}`) } : new Collection()) } });
         guild.channels.cache.set(c.id, c);
         if (o.parent) guild.channels.cache.get(o.parent).children.cache.set(c.id, c);
         return c;
@@ -252,12 +266,40 @@ function act(guild, userId, { customId, name, sub, options = {}, channelId = 'el
     options: { getSubcommand: () => sub, getString: (k) => options[k] ?? null, getBoolean: (k) => options[k] ?? null, getUser: (k) => (options[k] ? { id: options[k], bot: options[k] === 'robot', toString: () => `<@${options[k]}>` } : null) },
     message: { delete: async () => guild.log.push('delete invite') },
     showModal: async (m) => i.out.push({ modal: m.toJSON() }),
-    reply: async (p) => i.out.push(p), deferReply: async () => {}, deferUpdate: async () => {}, editReply: async (p) => i.out.push(p),
+    reply: async (p) => i.out.push(p), deferReply: async () => {}, deferUpdate: async () => {}, editReply: async (p) => i.out.push(p), update: async (p) => i.out.push(p),
   };
   return i;
 }
 const said = (i) => { const p = i.out.at(-1); return p.embeds?.[0]?.toJSON ? p.embeds[0].toJSON().description ?? p.embeds[0].toJSON().title : JSON.stringify(p); };
 const route = (label) => routes.find((r) => r.label === label);
+
+test('the Verified Role: a holder is verified on signing up, an approved player gets it, the sign-up post has Verify', async () => {
+  const P = require('../src/utils/server/tournamentPlay');
+  const guild = fakeGuild('g-verified');
+  const holders = new Set(['cap']);
+  guild.members.fetch = async (id) => ({ id, roles: { cache: { has: (r) => r === 'vRole' && holders.has(id) } } });
+  const signup = await guild.channels.create({ name: 'sign-ups' });
+  const t = (await T.createTournament(guild.id, { ...base, teamChannels: true, signupChannelId: signup.id }, NOW)).tournament;
+  await T.updateTournament(t.id, (saved) => { saved.closesAt = Date.now() + 3_600_000; saved.messageId = 'embed1'; });
+  assert.deepStrictEqual(T.signupView(t, NOW).components[0].toJSON().components.map((c) => c.label), ['Sign Up', 'Verify']);
+
+  // Off: nobody is verified by a role.
+  const off = act(guild, 'cap', { customId: `${T.TEAM_MODAL_ID}:${t.id}`, name: 'Off Team' });
+  await route('Tournament team name').execute(off);
+  assert.strictEqual(Object.values((await T.getTournament(t.id)).teams)[0].members.cap.status, 'pending');
+
+  await T.setVerifiedRole(guild.id, 'vRole');
+  assert.strictEqual(await T.verifiedRole(guild.id), 'vRole');
+  const press = act(guild, 'cap', { customId: `tournament_verify:${t.id}` });
+  await route('Tournament verify').execute(press);
+  assert.strictEqual(said(press), 'You are verified by your Verified Role.');
+  assert.strictEqual(Object.values((await T.getTournament(t.id)).teams)[0].members.cap.status, 'approved');
+
+  await P.giveVerifiedRole(guild, 'p9');
+  assert.ok(guild.log.includes('give vRole p9'), 'an approved player gets the role');
+  await T.setVerifiedRole(guild.id, null);
+  assert.strictEqual(await T.verifiedRole(guild.id), null);
+});
 
 test('in Discord: Sign Up makes the role and channels, an invite is answered, the team is disbanded', async () => {
   const guild = fakeGuild('g-discord');
@@ -281,7 +323,7 @@ test('in Discord: Sign Up makes the role and channels, an invite is answered, th
   const allowed = text.options.permissionOverwrites.filter((o) => o.allow).map((o) => o.id);
   assert.deepStrictEqual(allowed, ['bot', team.roleId, 'orgRole'], 'the team, the organizers and the bot see the channel');
   assert.strictEqual(text.options.permissionOverwrites[0].id, guild.id, '@everyone is denied');
-  assert.ok(text.sent[0].content.includes('/team invite'));
+  assert.ok(text.sent[0].embeds[0].toJSON().fields.find((f) => f.name === 'Captain Commands').value.includes('/team invite'), 'the team panel is posted');
   assert.ok(signup.edited.embeds[0].toJSON().fields.find((f) => f.name === 'Teams').value.startsWith('**1**'), 'the embed counts the team');
 
   const twice = act(guild, 'cap', { customId: `${T.SIGNUP_ID}:${t.id}` });
@@ -293,18 +335,18 @@ test('in Discord: Sign Up makes the role and channels, an invite is answered, th
   await teamCmd.execute(inv);
   const post = signup.sent.at(-1);
   const acceptId = post.components[0].toJSON().components[0].custom_id;
-  assert.ok(post.content.includes('<@p1>') && post.content.includes('as a Player') && said(inv).includes('is invited'));
+  assert.ok(post.content.includes('<@p1>') && post.embeds[0].toJSON().description.includes('as a Player') && said(inv).includes('is invited'));
   const bot = act(guild, 'cap', { sub: 'invite', options: { member: 'robot' } });
   await teamCmd.execute(bot);
-  assert.strictEqual(said(bot), "A bot can't play.");
+  assert.strictEqual(said(bot), "A Bot can't play.");
   const nosy = act(guild, 'p2', { customId: acceptId });
   await route('Tournament invite').execute(nosy);
   assert.strictEqual(said(nosy), 'This invite is not for you.');
   const yes = act(guild, 'p1', { customId: acceptId });
   await route('Tournament invite').execute(yes);
   assert.ok(said(yes).includes('You joined **Night Shift** as a Player'));
-  assert.ok(!guild.log.includes(`give ${team.roleId} p1`), 'no role before verification');
-  assert.ok(text.sent.at(-1).content.includes('<@p1> accepted'));
+  assert.ok(guild.log.includes(`give ${team.roleId} p1`), 'the team role on joining');
+  assert.ok(activity(text).includes('<@p1> accepted'), 'the panel logs it');
 
   const roster = act(guild, 'p1', { sub: 'roster' });
   await teamCmd.execute(roster);
@@ -342,4 +384,99 @@ test('in Discord: Sign Up makes the role and channels, an invite is answered, th
   assert.deepStrictEqual((await T.getTournament(t.id)).teams, {});
   assert.ok(guild.log.includes(`delete ${team.roleId}`));
   assert.doesNotThrow(() => teamCmd.data.toJSON());
+});
+
+test('/team rename: the Captain asks, the review channel gets Approve / Deny, a deny may have no reason, an approve renames the role and channels', async () => {
+  const guild = fakeGuild('g-rename');
+  const signup = await guild.channels.create({ name: 'sign-ups' });
+  const review = await guild.channels.create({ name: 'reviews' });
+  const t = (await T.createTournament(guild.id, { ...base, teamChannels: true, signupChannelId: signup.id, reviewChannelId: review.id }, NOW)).tournament;
+  await T.updateTournament(t.id, (saved) => { saved.closesAt = Date.now() + 3_600_000; });
+  await route('Tournament team name').execute(act(guild, 'cap', { customId: `${T.TEAM_MODAL_ID}:${t.id}`, name: 'Night Shift' }));
+  await route('Tournament team name').execute(act(guild, 'cap2', { customId: `${T.TEAM_MODAL_ID}:${t.id}`, name: 'Day Shift' }));
+  const team = Object.values((await T.getTournament(t.id)).teams).find((x) => x.name === 'Night Shift');
+  const organizer = (customId, reason) => Object.assign(act(guild, 'org', { customId, name: reason }), { memberPermissions: new PermissionsBitField([PermissionFlagsBits.ManageGuild]) });
+  const rename = async (userId, name) => { const i = act(guild, userId, { sub: 'rename', options: { name } }); await teamCmd.execute(i); return said(i); };
+
+  assert.strictEqual(await rename('cap', 'Night Shift'), T.TEAM_WHY_NOT.sameName);
+  assert.strictEqual(await rename('cap', 'day shift'), T.TEAM_WHY_NOT.teamTaken);
+  assert.ok((await rename('cap', 'Graveyard Shift')).includes('keeps **Night Shift**'));
+  let card = review.sent.at(-1);
+  assert.deepStrictEqual(card.embeds[0].toJSON().fields.map((f) => f.value), ['Night Shift', 'Graveyard Shift']);
+  const [approveId, denyId] = card.components[0].toJSON().components.map((b) => b.custom_id);
+
+  const stranger = act(guild, 'cap', { customId: approveId });
+  await route('Tournament rename review').execute(stranger);
+  assert.strictEqual(said(stranger), 'Only tournament organizers can answer this.');
+
+  // Deny: a pop-up whose reason may be empty. The team keeps its name and the Captain is told.
+  const deny = organizer(denyId);
+  await route('Tournament rename review').execute(deny);
+  const modalId = deny.out[0].modal.custom_id;
+  assert.strictEqual(deny.out[0].modal.components[0].components[0].required, false);
+  const noReason = organizer(modalId, '');
+  await route('Tournament rename deny reason').execute(noReason);
+  assert.strictEqual(noReason.out[0].embeds[0].toJSON().fields.at(-1).value, 'By <@org>');
+  assert.deepStrictEqual(noReason.out[0].components, []);
+  assert.strictEqual((await T.getTournament(t.id)).teams[team.id].name, 'Night Shift');
+  assert.ok(activity(guild.channels.cache.get(team.textId)).includes('denied the name **Graveyard Shift**.'));
+  const late = organizer(approveId);
+  await route('Tournament rename review').execute(late);
+  assert.strictEqual(said(late), T.TEAM_WHY_NOT.noRename, 'an answered request stays answered');
+
+  // A new ask replaces the open one, and Approve renames the team, its role and its channels.
+  await rename('cap', 'Graveyard Shift');
+  const first = review.sent.length;
+  await rename('cap', 'Owl Shift');
+  assert.strictEqual(review.sent.length, first + 1);
+  card = review.sent.at(-1);
+  const approve = organizer(card.components[0].toJSON().components[0].custom_id);
+  await route('Tournament rename review').execute(approve);
+  assert.strictEqual((await T.getTournament(t.id)).teams[team.id].name, 'Owl Shift');
+  for (const id of [team.roleId, team.textId, team.voiceId]) assert.ok(guild.log.includes(`rename ${id} Owl Shift`), `${id} is renamed`);
+  assert.ok(approve.out[0].embeds[0].toJSON().fields.at(-1).name === 'Approved');
+});
+
+test('importTeam: role members fill Players then Substitutes, overflow is skipped, the role is kept on removal', async () => {
+  const { tournament: t } = await T.createTournament('g1', { ...base, name: 'Import Cup', teamSize: 2, substitutes: 1 }, NOW);
+  const r = await T.importTeam(t.id, { name: 'Old Guard', captainId: 'c', roleId: 'role1', textId: 'tx', voiceId: 'vc', memberIds: ['a', 'b', 'c', 'd'] });
+  assert.ok(r.ok);
+  assert.deepStrictEqual(Object.entries(r.team.members).map(([id, m]) => [id, m.sub]), [['c', false], ['a', false], ['b', true]]);
+  assert.deepStrictEqual(r.skipped, ['d']);
+  assert.strictEqual((await T.importTeam(t.id, { name: 'Other', captainId: 'z', roleId: 'role1', memberIds: [] })).reason, 'roleTaken');
+  assert.strictEqual((await T.importTeam(t.id, { name: 'old guard', captainId: 'z', roleId: 'role2', memberIds: [] })).reason, 'teamTaken');
+  let deleted = 0;
+  const gone = { delete: async () => { deleted++; } };
+  const guild = { channels: { cache: { get: () => gone } }, roles: { cache: { get: () => gone } } };
+  await T.removeTeamSpaces(guild, t, r.team);
+  assert.strictEqual(deleted, 0);
+});
+
+test('/tournament channels: a new sign-up channel gets the embed and open invites, the old posts go; reviews just point elsewhere', async () => {
+  const guild = fakeGuild('g-move');
+  const [oldSign, newSign, newRev, blocked] = await Promise.all(['sign-ups', 'new-sign-ups', 'reviews', 'locked'].map((name) => guild.channels.create({ name })));
+  blocked.noSend = true;
+  const t = (await T.createTournament(guild.id, { ...base, signupChannelId: oldSign.id }, NOW)).tournament;
+  await T.updateTournament(t.id, (saved) => { saved.closesAt = Date.now() + 3_600_000; saved.messageId = 'embed1'; });
+  const { team } = await T.addTeam(t.id, { name: 'Owls', captainId: 'cap' });
+  assert.ok((await T.invite(t.id, team.id, 'cap', 'p1', false)).ok);
+  await T.editTeam(t.id, team.id, (x) => { x.invites.p1.messageId = 'inv1'; });
+
+  assert.strictEqual((await T.moveChannels(guild, t.id, { signupChannelId: blocked.id })).reason, 'channelPerms');
+  assert.strictEqual((await T.moveChannels(guild, t.id, { reviewChannelId: blocked.id })).reason, 'channelPerms');
+  assert.strictEqual((await T.getTournament(t.id)).signupChannelId, oldSign.id, 'a refused move changes nothing');
+
+  const moved = await T.moveChannels(guild, t.id, { signupChannelId: newSign.id, reviewChannelId: newRev.id });
+  assert.ok(moved.ok);
+  const saved = await T.getTournament(t.id);
+  assert.deepStrictEqual([saved.signupChannelId, saved.reviewChannelId], [newSign.id, newRev.id]);
+  assert.strictEqual(newSign.sent[0].embeds[0].toJSON().title, base.name, 'the sign-up embed is posted again');
+  assert.ok(newSign.sent[1].content.startsWith('<@p1>') && newSign.sent[1].embeds[0].toJSON().description.includes('Player'), 'the open invite is posted again');
+  assert.ok(saved.messageId !== 'embed1' && saved.teams[team.id].invites.p1.messageId !== 'inv1', 'the new posts are remembered');
+  assert.ok(guild.log.includes('delete embed1') && guild.log.includes('delete inv1'), 'the old posts are deleted');
+
+  const before = newSign.sent.length;
+  assert.ok((await T.moveChannels(guild, t.id, { reviewChannelId: oldSign.id })).ok);
+  assert.strictEqual(newSign.sent.length, before, 'moving only the reviews posts nothing');
+  assert.strictEqual((await T.getTournament(t.id)).reviewChannelId, oldSign.id);
 });

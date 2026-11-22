@@ -1,6 +1,13 @@
-// /lfg mode: ping the LFG role and open a voice lobby. A slash command. `data` is what Discord shows (name, description, options); `execute` runs when someone uses it.
+// /lfg mode: ping the LFG role and open a voice lobby.
+// A slash command. `data` is what Discord shows: name, description, options. `execute` runs when someone uses it.
 // Lobbies, roles and channels: utils/server/lfg.js.
-const { SlashCommandBuilder, ChannelType, PermissionFlagsBits, EmbedBuilder, MessageFlags } = require('discord.js');
+const {
+  SlashCommandBuilder,
+  ChannelType,
+  PermissionFlagsBits,
+  EmbedBuilder,
+  MessageFlags,
+} = require('discord.js');
 const { BRAND_COLOR } = require('../../config');
 const { replyEmbed, privateReply } = require('../../utils/embeds');
 const {
@@ -16,12 +23,100 @@ const {
   regionForChannel,
 } = require('../../utils/server/lfg');
 
+// The highest rank role the member holds, or null when they hold none. RANKS runs lowest to highest.
+const highestRankHeld = (settings, member) => {
+  const heldRanks = RANKS.filter((rankName) => member.roles.cache.has(settings.roles[rankName]));
+  return heldRanks[heldRanks.length - 1] ?? null; // if they somehow hold several, use the highest
+};
+
+// The role an LFG post pings and the roles that may join its lobby. `allowedRoleIds` null means anyone can join.
+// A ranked lobby pings its rank's LFG role, and only the ranks that may play with that rank can join.
+function lobbyAccess(settings, mode, rank) {
+  if (mode !== 'ranked') {
+    return { pingRoleId: settings.roles[MODES[mode].lfgRole], allowedRoleIds: null };
+  }
+  return {
+    pingRoleId: settings.roles[lfgRoleName(rank)],
+    allowedRoleIds: joinableRanks(rank).map((rankName) => settings.roles[rankName]),
+  };
+}
+
+// Voice channel overwrites that keep everyone but the allowed roles out of a lobby. The bot keeps Connect and
+// Manage Channels. Empty when `allowedRoleIds` is null, so anyone can join.
+function lobbyOverwrites(guild, allowedRoleIds) {
+  if (!allowedRoleIds) return [];
+  return [
+    { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.Connect] },
+    ...allowedRoleIds.map((roleId) => ({ id: roleId, allow: [PermissionFlagsBits.Connect] })),
+    { id: guild.members.me.id, allow: [PermissionFlagsBits.Connect, PermissionFlagsBits.ManageChannels] },
+  ];
+}
+
+// The public LFG post: who is looking, the lobby to join and, for ranked, the ranks that can join.
+function buildLfgEmbed(guild, user, voice, fullLabel, rank) {
+  const embed = new EmbedBuilder()
+    .setColor(BRAND_COLOR)
+    .setTitle(`Looking for a Game: ${fullLabel}`)
+    .setDescription(`${user} is looking for a **${fullLabel}** game!\nJoin the lobby: ${voice}`)
+    .setThumbnail(user.displayAvatarURL())
+    .setFooter({ text: `Lobby deletes itself after ${getTimeoutMinutes(guild.id)} min with nobody in it` })
+    .setTimestamp();
+  if (rank) {
+    embed.addFields({ name: 'Who Can Join', value: joinableRanks(rank).join(', ') });
+  }
+  return embed;
+}
+
+// The private reply when the LFG post could not be sent and its lobby was deleted.
+function buildPostFailedEmbed(label, region) {
+  return replyEmbed('An error occurred while posting your LFG. The lobby has been removed. Please run `/lfg` again.')
+    .setColor(0xed4245) // Discord red: an error
+    .setTitle('LFG Not Created')
+    .addFields(
+      { name: 'Mode', value: label, inline: true },
+      { name: 'Region', value: region.label, inline: true },
+      { name: 'Lobby', value: 'Removed', inline: true },
+    )
+    .setTimestamp();
+}
+
+// Mentions of every region's LFG channel, for a member who ran /lfg somewhere else.
+const lfgChannelMentions = (settings) => Object.values(settings.regions ?? {})
+  .map((savedRegion) => `<#${savedRegion.channelId}>`)
+  .join(' ');
+
+// The server's #roles text channel, where members pick a rank role. Undefined when there is none.
+const findRolesChannel = (guild) => guild.channels.cache.find(
+  (channel) => channel.name === 'roles' && channel.type === ChannelType.GuildText,
+);
+
+// Creates the lobby's voice channel in the LFG category, named after the region, the mode and the member.
+function createLobbyVoice(interaction, settings, region, label, allowedRoleIds) {
+  const { guild, member, user } = interaction;
+  return guild.channels.create({
+    name: `${region.label} · ${label} · ${member.displayName}`.slice(0, 100),
+    type: ChannelType.GuildVoice,
+    parent: settings.categoryId,
+    permissionOverwrites: lobbyOverwrites(guild, allowedRoleIds),
+    reason: `/lfg by ${user.tag}`,
+  });
+}
+
+// Sends the LFG post and returns its message. Undefined when the post fails, which is logged.
+const sendLfgPost = (lfgChannel, pingRoleId, embed) => lfgChannel
+  .send({
+    content: `<@&${pingRoleId}>`,
+    embeds: [embed],
+    allowedMentions: { roles: [pingRoleId] }, // ping only the LFG role; the runner is shown, not pinged
+  })
+  .catch((error) => console.error('[lfg] Post failed:', error.message));
+
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('lfg')
-    .setDescription('Look for a Deadlock game: pings players and opens a voice lobby')
-    .addStringOption((o) =>
-      o
+    .setDescription('Look for a Deadlock game: pings players and opens a voice lobby.')
+    .addStringOption((option) =>
+      option
         .setName('mode')
         .setDescription('Game mode')
         .setRequired(true)
@@ -32,93 +127,48 @@ module.exports = {
         ),
     ),
 
+  // Opens a voice lobby and pings the LFG role in this channel, or tells the member privately why it can't.
   async execute(interaction) {
     const reply = (text) => privateReply(interaction, text);
     const { guild, member, user } = interaction;
     const mode = interaction.options.getString('mode');
-    const cfg = await getSettings(guild.id);
-    if (!isSetUp(cfg)) return reply('LFG is not set up in this server yet. A server admin can run `/lfg-config setup`.');
-    if (cfg.disabledModes?.includes(mode)) return reply(`${MODES[mode].label} LFG is turned off right now.`);
+    const settings = await getSettings(guild.id);
+    if (!isSetUp(settings)) {
+      return reply('LFG is not set up in this server yet. A server admin can run `/lfg-config setup`.');
+    }
+    if (settings.disabledModes?.includes(mode)) return reply(`${MODES[mode].label} LFG is turned off right now.`);
 
     // The region comes from the channel /lfg is run in.
-    const region = regionForChannel(cfg, interaction.channelId);
-    if (!region) {
-      const list = Object.values(cfg.regions ?? {}).map((r) => `<#${r.channelId}>`).join(' ');
-      return reply(`Run /lfg in an LFG channel: ${list}`);
-    }
+    const region = regionForChannel(settings, interaction.channelId);
+    if (!region) return reply(`Run /lfg in an LFG channel: ${lfgChannelMentions(settings)}`);
 
     // One open lobby per person.
-    const existing = await findOpenLobbyFor(guild, user.id);
-    if (existing) return reply(`You already have an open lobby: <#${existing}>`);
+    const openLobbyChannelId = await findOpenLobbyFor(guild, user.id);
+    if (openLobbyChannelId) return reply(`You already have an open lobby: <#${openLobbyChannelId}>`);
 
-    // Work out the rank (ranked only), the ping role and who may join.
-    let rank = null;
-    let pingRoleId;
-    let allowedRoleIds = null; // null = anyone can join
-    if (mode === 'ranked') {
-      const held = RANKS.filter((r) => member.roles.cache.has(cfg.roles[r]));
-      if (held.length === 0) {
-        const roles = guild.channels.cache.find((c) => c.name === 'roles' && c.type === ChannelType.GuildText);
-        return reply(`You don't have a rank role yet. Grab yours in ${roles ?? '#roles'} first.`);
-      }
-      rank = held[held.length - 1]; // if they somehow hold several, use the highest
-      pingRoleId = cfg.roles[lfgRoleName(rank)];
-      allowedRoleIds = joinableRanks(rank).map((r) => cfg.roles[r]);
-    } else {
-      pingRoleId = cfg.roles[MODES[mode].lfgRole];
+    // A ranked lobby is for the member's rank, so a member with no rank role can't open one.
+    const rank = mode === 'ranked' ? highestRankHeld(settings, member) : null;
+    if (mode === 'ranked' && !rank) {
+      return reply(`You don't have a rank role yet. Grab yours in ${findRolesChannel(guild) ?? '#roles'} first.`);
     }
+    const { pingRoleId, allowedRoleIds } = lobbyAccess(settings, mode, rank);
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     const label = rank ? `${MODES.ranked.label} · ${rank}` : MODES[mode].label;
     const fullLabel = `${region.label} ${label}`;
-    const overwrites = [];
-    if (allowedRoleIds) {
-      overwrites.push({ id: guild.roles.everyone.id, deny: [PermissionFlagsBits.Connect] });
-      for (const id of allowedRoleIds) overwrites.push({ id, allow: [PermissionFlagsBits.Connect] });
-      overwrites.push({ id: guild.members.me.id, allow: [PermissionFlagsBits.Connect, PermissionFlagsBits.ManageChannels] });
-    }
-
-    const voice = await guild.channels.create({
-      name: `${region.label} · ${label} · ${member.displayName}`.slice(0, 100),
-      type: ChannelType.GuildVoice,
-      parent: cfg.categoryId,
-      permissionOverwrites: overwrites,
-      reason: `/lfg by ${user.tag}`,
-    });
-
-    const embed = new EmbedBuilder()
-      .setColor(BRAND_COLOR)
-      .setTitle(`Looking for a game: ${fullLabel}`)
-      .setDescription(`${user} is looking for a **${fullLabel}** game!\nJoin the lobby: ${voice}`)
-      .setThumbnail(user.displayAvatarURL())
-      .setFooter({ text: `Lobby deletes itself after ${getTimeoutMinutes(guild.id)} min with nobody in it` })
-      .setTimestamp();
-    if (rank) {
-      embed.addFields({ name: 'Who can join', value: joinableRanks(rank).join(', ') });
-    }
+    const voice = await createLobbyVoice(interaction, settings, region, label, allowedRoleIds);
 
     const lfgChannel = interaction.channel;
-    const message = await lfgChannel
-      .send({
-        content: `<@&${pingRoleId}>`,
-        embeds: [embed],
-        allowedMentions: { roles: [pingRoleId] }, // ping only the LFG role; the runner is shown, not pinged
-      })
-      .catch((error) => console.error('[lfg] Post failed:', error.message));
+    const message = await sendLfgPost(
+      lfgChannel,
+      pingRoleId,
+      buildLfgEmbed(guild, user, voice, fullLabel, rank),
+    );
     // No post, no lobby: delete the voice channel so it isn't left behind, and tell the runner.
     if (!message) {
       await voice.delete('LFG post failed').catch(() => null);
-      const failed = replyEmbed('An error occurred while posting your LFG. The lobby has been removed. Please run `/lfg` again.')
-        .setColor(0xed4245) // Discord red: an error
-        .setTitle('LFG Not Created')
-        .addFields(
-          { name: 'Mode', value: label, inline: true },
-          { name: 'Region', value: region.label, inline: true },
-          { name: 'Lobby', value: 'Removed', inline: true },
-        )
-        .setTimestamp();
-      return interaction.editReply({ embeds: [failed] });
+      return interaction.editReply({ embeds: [buildPostFailedEmbed(label, region)] });
     }
 
     await registerLobby(interaction.client, voice, {

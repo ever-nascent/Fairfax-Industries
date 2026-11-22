@@ -5,34 +5,43 @@
 const { ownerLeftOrReturned, channelDeleted, reconcile } = require('../utils/shop/hideout');
 const { runInGuild } = require('../utils/guildContext');
 
+// Runs a Hideout job with the server's data. A failure is logged after `failureText`.
+const runHideoutJob = (guildId, job, failureText) =>
+  runInGuild(guildId, job).catch((error) => console.error(failureText, error.message));
+
 module.exports = [
   {
     name: 'clientReady',
     once: true,
     async execute(client) {
       for (const guild of client.guilds.cache.values()) {
-        // catch up on leaves, rejoins and deleted channels from while the bot was off (a server with no Hideouts does nothing)
-        await runInGuild(guild.id, () => reconcile(guild)).catch((e) => console.error(`[hideout] Startup check in "${guild.name}" failed:`, e.message));
+        // catch up on leaves, rejoins and deleted channels from while the bot was off.
+        // A server with no Hideouts does nothing.
+        await runHideoutJob(guild.id, () => reconcile(guild), `[hideout] Startup check in "${guild.name}" failed:`);
       }
     },
   },
   {
     name: 'guildMemberRemove',
     async execute(member) {
-      await runInGuild(member.guild.id, () => ownerLeftOrReturned(member, false)).catch((e) => console.error('[hideout] Hiding failed:', e.message));
+      await runHideoutJob(member.guild.id, () => ownerLeftOrReturned(member, false), '[hideout] Hiding failed:');
     },
   },
   {
     name: 'channelDelete',
     async execute(channel) {
       if (!channel.guild) return;
-      await runInGuild(channel.guild.id, () => channelDeleted(channel.guild, channel.id)).catch((e) => console.error('[hideout] Remaking a channel failed:', e.message));
+      await runHideoutJob(
+        channel.guild.id,
+        () => channelDeleted(channel.guild, channel.id),
+        '[hideout] Remaking a channel failed:',
+      );
     },
   },
   {
     name: 'guildMemberAdd',
     async execute(member) {
-      await runInGuild(member.guild.id, () => ownerLeftOrReturned(member, true)).catch((e) => console.error('[hideout] Reopening failed:', e.message));
+      await runHideoutJob(member.guild.id, () => ownerLeftOrReturned(member, true), '[hideout] Reopening failed:');
     },
   },
 ];

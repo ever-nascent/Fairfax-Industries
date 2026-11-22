@@ -176,7 +176,7 @@ const DRAWBACKS = {
 const drawbackText = ({ drawback, amount }) => `-${+amount.toFixed(2)}${DRAWBACKS[drawback].unit} ${DRAWBACKS[drawback].name}`;
 
 // The card an item fights with: its corrupted card if it is the hero's corrupted item.
-// `corrupted`: { name, drawback, amount }, null, or a list of them (a /descend run can carry several, a farm hero has one).
+// `corrupted`: { name, drawback, amount }, null, or a list of them (a /farm descend run can carry several, a farm hero has one).
 const corruptedList = (corrupted) => [].concat(corrupted ?? []);
 // A Fragile Item (descent.js, the Broker's stall): the Broker's cracked gift, weaker until he mends it. Its innate stat lines (the
 // numbers on the card's stat list) are scaled by FRAGILE; its passive and active effects are left alone. scale effect numbers too if this is too mild.

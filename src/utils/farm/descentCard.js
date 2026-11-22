@@ -1,4 +1,4 @@
-// /descend's pick screen (redrawn Oct 26 to match the game's "Select Items" almost 1 to 1): a blurred street behind a line-drawn
+// /farm descend's pick screen (redrawn Oct 26 to match the game's "Select Items" almost 1 to 1): a blurred street behind a line-drawn
 // revolver cylinder (6 chambers 60 degrees apart, a scalloped shell with flutes between them), "SELECT ITEMS" top left with a pink line under it.
 // The cylinder spins, slows, clicks into place, then the 3 choices show in its top chambers (vitality left, weapon top, spirit right, like the game):
 // the chamber is tinted by the item's kind and glows inward, the item sits in a framed card (tier marks top right, ACTIVE along the bottom) with its

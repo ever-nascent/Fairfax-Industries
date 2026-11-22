@@ -102,3 +102,7 @@ assets/farm/icons/soul-urn.png = deadlock.wiki "Soul Urn.png" (Nov 4, Descend's 
 assets/farm/icons/trooper-amber.png, trooper-amber-melee.png and trooper-amber-medic.png (the Hidden King's troopers, Descend runs that fight him): cut out
 of a picture supplied by Zechariah (Nov 4, 2026; Deadlock art by Valve); two hidden spots (the mace grip, a piece of the banner pole) painted in.
 Descend's Rift (assets/farm/icons/unstable-rift.png): the wiki's "Unstable Rift.png" icon from deadlock.wiki (https://deadlock.wiki), game art by Valve.
+
+Find Mate (assets/chess, assets/solomon): assets/chess holds the 12 chess piece pictures, cut out of a screenshot of a board the owner supplied
+by tools/chess-pieces.js; the board colours (#ebecd0, #739552) come from the same screenshot. assets/solomon holds Solomon's gloat and critical
+portraits (copies of assets/farm/rivals/solomon_gloat.png and solomon_critical.png, portrait.png is the gloat one) and his chat icon (assets/heroes/solomon.png).

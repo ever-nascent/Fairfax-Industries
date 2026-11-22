@@ -40,5 +40,5 @@ test("the owner passes staff gates in the home server only; /farm-config's gate 
   assert.strictEqual(await requireOwner(fake(OWNER_ID, 'someone-elses-server')), true);
   const admin = fake('admin', GUILD_ID, true);
   assert.strictEqual(await requireOwner(admin), false); // Manage Server is not enough
-  assert.match(admin.replies[0].content, /bot owner/);
+  assert.match(admin.replies[0].content, /Bot owner/);
 });

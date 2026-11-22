@@ -2,11 +2,13 @@
 // Commands: commands/admin/tournament-config.js, commands/general/tournament.js; buttons: components/tournament.js.
 // Built so far: step 1 (organizer roles, creating a tournament, the sign-up embed) and step 2 (teams: sign-up, role and channels, invites, the waiting list;
 // commands/general/team.js, events/tournamentMemberLeft.js). Verification, brackets and matches come next.
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, ModalBuilder, PermissionFlagsBits, TextInputBuilder, TextInputStyle } = require('discord.js');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, MessageType, ModalBuilder, PermissionFlagsBits, TextInputBuilder, TextInputStyle } = require('discord.js');
 const { getStore } = require('../../storage');
 const { BRAND_COLOR } = require('../../config');
 const { shortId } = require('../random');
 const { RANKS } = require('./lfg');
+const { VERIFY_ID, verifyButton } = require('./verification');
+const { replyEmbed } = require('../embeds');
 
 const FORMATS = { single: 'Single Elimination', double: 'Double Elimination', robin: 'Round Robin' };
 const SEEDINGS = { rank: 'By Team Rank', random: 'Random', staff: 'Staff Set It' };
@@ -14,7 +16,7 @@ const DEFAULT_PING_MINUTES = 30; // how long before a match both teams are pinge
 const MAX_NAME = 60;
 const SIGNUP_ID = 'tournament_signup'; // custom id: tournament_signup:<tournament id>
 
-const settings = () => getStore('tournamentSettings'); // server id -> { organizerRoles: [role id] }
+const settings = () => getStore('tournamentSettings'); // server id -> { organizerRoles: [role id], verifiedRole: role id | null }
 const tournaments = () => getStore('tournaments'); // tournament id -> the tournament (it carries its guildId)
 
 // ---------- organizers ----------
@@ -29,6 +31,10 @@ async function setOrganizerRole(guildId, roleId, on) {
   });
   return next.organizerRoles;
 }
+
+// The Verified Role: an approved player gets it, and a player who has it is verified in every tournament on this server. Null = off.
+const verifiedRole = async (guildId) => (await settings().get(guildId))?.verifiedRole ?? null;
+const setVerifiedRole = (guildId, roleId) => settings().update(guildId, (current) => ({ ...current, verifiedRole: roleId }));
 
 // May this member run tournaments? An organizer role, or Manage Server.
 async function isOrganizer(interaction) {
@@ -120,7 +126,7 @@ function signupView(t, now = Date.now()) {
   const embed = new EmbedBuilder()
     .setColor(BRAND_COLOR)
     .setTitle(t.name)
-    .setDescription(t.endedAt ? 'This tournament is over.' : closed ? 'Sign-ups are closed.' : 'Press **Sign Up** to enter your team. You become its Captain and invite your players.')
+    .setDescription(t.endedAt ? 'This tournament is over.' : closed ? 'Sign-ups are closed.' : 'Press **Sign Up** to enter your team. You become its Captain and invite your players.\n\nOn a team? Press **Verify** to send your Steam account to the organizers.')
     .addFields(
       { name: 'Format', value: FORMATS[t.format], inline: true },
       { name: 'Team Size', value: teamSizeText(t), inline: true },
@@ -129,17 +135,20 @@ function signupView(t, now = Date.now()) {
       { name: 'Rank Limit', value: rankLimitText(t), inline: true },
     );
   const button = new ButtonBuilder().setCustomId(`${SIGNUP_ID}:${t.id}`).setLabel('Sign Up').setStyle(ButtonStyle.Success).setDisabled(closed);
-  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(button)] };
+  // Verify stays on after sign-ups close: players still verify while rosters are locked.
+  const verify = new ButtonBuilder().setCustomId(`${VERIFY_ID}:${t.id}`).setLabel('Verify').setStyle(ButtonStyle.Primary).setDisabled(Boolean(t.endedAt));
+  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(button, verify)] };
 }
 
 // ---------- teams (step 2) ----------
 // A team: { id, name, captainId, roleId, textId, voiceId, createdAt, members: { userId: { sub, status, at } }, invites: { userId: { sub, at, messageId } } }.
-// status is 'pending' until staff approve the player's verification (step 3). Only an approved player gets the team role; the Captain has it from the start.
+// status is 'pending' until staff approve the player's verification (step 3), or the player has the Verified Role. Everyone gets the team role on joining.
 
 const MAX_TEAM_NAME = 32;
 const TEAM_MODAL_ID = 'tournament_team'; // custom id: tournament_team:<tournament id>
 const INVITE_ID = 'tournament_invite'; // custom id: tournament_invite:<tournament id>:<team id>:<user id>:<a|d>
 const DISBAND_ID = 'tournament_disband'; // custom id: tournament_disband:<tournament id>:<team id>:<user id>
+const HISTORY_ID = 'tournament_history'; // custom id: tournament_history:<tournament id>:<team id>
 
 const allRunning = async () => Object.values(await tournaments().all()).filter((t) => !t.endedAt); // every server's
 const running = async (guildId) => Object.values(await tournaments().all()).filter((t) => t.guildId === guildId && !t.endedAt);
@@ -171,6 +180,7 @@ const TEAM_WHY_NOT = {
   youOnTeam: 'You are already on a team in this tournament.',
   teamName: `A team name needs 2 to ${MAX_TEAM_NAME} characters.`,
   teamTaken: 'A team with that name is already signed up.',
+  roleTaken: 'That role is already a team in this tournament.',
   notCaptain: "Only the team's Captain can do that.",
   noTeam: 'That team is gone.',
   invited: 'They already have an invite from your team.',
@@ -181,6 +191,9 @@ const TEAM_WHY_NOT = {
   notOnTeam: 'They are not on your team.',
   started: 'The tournament has started, so the team stays in the bracket. Ask an organizer.',
   captain: 'You are the Captain. Hand the team over with `/team transfer` or end it with `/team disband`.',
+  sameName: 'That is already your team name.',
+  noRename: 'This rename request is gone. The Captain may have sent a newer one.',
+  channelPerms: "I can't post in that channel. Give me View Channel and Send Messages there, or pick another one.",
 };
 
 // A member signs a team up and becomes its Captain.
@@ -195,11 +208,58 @@ const addTeam = (id, { name, captainId }, now = Date.now()) => change(id, (t) =>
   return { ok: true, team, waiting: waitingPlace(t, team.id) };
 });
 
+// An organizer signs up a team that already exists in the server: its role, channels and the members with that role.
+// Players fill the team first (the Captain always), the rest become Substitutes, anyone past that is returned in `skipped`. Imported teams are never deleted from Discord.
+const importTeam = (id, { name, captainId, roleId, textId, voiceId, memberIds }, now = Date.now()) => change(id, (t) => {
+  name = (name ?? '').trim().replace(/\s+/g, ' ');
+  if (t.bracket) return no('started');
+  if (name.length < 2 || name.length > MAX_TEAM_NAME) return no('teamName');
+  if (Object.values(t.teams).some((x) => x.name.toLowerCase() === name.toLowerCase())) return no('teamTaken');
+  if (Object.values(t.teams).some((x) => x.roleId === roleId)) return no('roleTaken');
+  const ids = [captainId, ...memberIds.filter((m) => m !== captainId)];
+  const team = { id: shortId(), name, captainId, roleId, textId, voiceId, imported: true, createdAt: now, members: {}, invites: {} };
+  const skipped = [];
+  for (const userId of ids) {
+    if (teamOf(t, userId)) { skipped.push(userId); continue; }
+    const sub = count(team, false) >= t.teamSize;
+    if (sub && count(team, true) >= t.substitutes) { skipped.push(userId); continue; }
+    team.members[userId] = { sub, status: 'pending', at: now };
+  }
+  if (!team.members[captainId]) return no('onTeam');
+  t.teams[team.id] = team;
+  return { ok: true, team, skipped, waiting: waitingPlace(t, team.id) };
+});
+
 // Changes one team in place (its role and channel ids, an invite's message id).
 const editTeam = (id, teamId, edit) => change(id, (t) => {
   if (!t.teams[teamId]) return no('noTeam');
   edit(t.teams[teamId], t);
   return { ok: true, team: t.teams[teamId] };
+});
+
+// The Captain asks for a new team name; an organizer answers it in the review channel. A new ask replaces an open one (`old`).
+const askRename = (id, teamId, byId, name, now = Date.now()) => change(id, (t) => {
+  const team = t.teams[teamId];
+  name = (name ?? '').trim().replace(/\s+/g, ' ');
+  if (!team) return no('noTeam');
+  if (team.captainId !== byId) return no('notCaptain');
+  if (name.length < 2 || name.length > MAX_TEAM_NAME) return no('teamName');
+  if (name === team.name) return no('sameName');
+  if (Object.values(t.teams).some((x) => x.id !== teamId && x.name.toLowerCase() === name.toLowerCase())) return no('teamTaken');
+  const old = team.rename ?? null;
+  team.rename = { name, at: now };
+  return { ok: true, t, team, name, old };
+});
+
+// An organizer approves or denies the open rename request. Returns the names before and after (`from`, `to`).
+const answerRename = (id, teamId, approve) => change(id, (t) => {
+  const team = t.teams[teamId];
+  if (!team?.rename) return no('noRename');
+  const [from, to] = [team.name, team.rename.name];
+  if (approve && Object.values(t.teams).some((x) => x.id !== teamId && x.name.toLowerCase() === to.toLowerCase())) return no('teamTaken');
+  if (approve) team.name = to;
+  delete team.rename;
+  return { ok: true, t, team, from, to };
 });
 
 // The Captain invites a member as a Player or a Substitute.
@@ -360,31 +420,108 @@ async function deleteMessage(guild, channelId, messageId) {
 
 // Deletes a removed team's channels, role and open invite messages.
 async function removeTeamSpaces(guild, t, team) {
+  for (const inv of Object.values(team.invites)) await deleteMessage(guild, t.signupChannelId, inv.messageId);
+  if (team.imported) return; // its role and channels were there before the tournament: keep them
   for (const id of [team.textId, team.voiceId]) await guild.channels.cache.get(id)?.delete('Tournament team removed').catch((e) => console.error('[tournament] Channel delete failed:', e.message));
   await guild.roles.cache.get(team.roleId)?.delete('Tournament team removed').catch((e) => console.error('[tournament] Role delete failed:', e.message));
-  for (const inv of Object.values(team.invites)) await deleteMessage(guild, t.signupChannelId, inv.messageId);
 }
 
 const takeRole = async (guild, team, userId) => (team.roleId ? guild.members.removeRole({ user: userId, role: team.roleId, reason: 'Left the team' }).catch(() => null) : null);
-const giveRole = async (guild, team, userId) => (team.roleId ? guild.members.addRole({ user: userId, role: team.roleId, reason: 'Team Captain' }).catch((e) => console.error('[tournament] Role add failed:', e.message)) : null);
+const giveRole = async (guild, team, userId) => (team.roleId ? guild.members.addRole({ user: userId, role: team.roleId, reason: 'Joined the team' }).catch((e) => console.error('[tournament] Role add failed:', e.message)) : null);
+
+// Renames the team's role and channels after an approved rename. An imported team's role and channels belonged to the server first: they keep their names.
+async function renameTeamSpaces(guild, team) {
+  if (team.imported) return;
+  const things = [guild.roles.cache.get(team.roleId), guild.channels.cache.get(team.textId), guild.channels.cache.get(team.voiceId)].filter(Boolean);
+  for (const thing of things) await thing.setName(team.name, 'Tournament team renamed').catch((e) => console.error('[tournament] Team rename failed:', e.message));
+}
+
+// A message as an embed: plain text, or { content } without embeds, moves into a green embed. Pings stay in `content` only when the caller adds embeds itself.
+function asEmbed(message) {
+  const { content, ...rest } = typeof message === 'string' ? { content: message } : message;
+  if (!content || rest.embeds) return typeof message === 'string' ? { content } : { ...message };
+  return { ...rest, embeds: [replyEmbed(content)] };
+}
 
 // Posts in the team's text channel (nothing when the tournament has no team channels).
 const tellTeam = async (guild, team, message) =>
-  guild.channels.cache.get(team.textId)?.send({ allowedMentions: { parse: ['users'] }, ...(typeof message === 'string' ? { content: message } : message) }).catch((e) => console.error('[tournament] Team message failed:', e.message)) ?? null;
+  guild.channels.cache.get(team.textId)?.send({ allowedMentions: { parse: ['users'] }, ...asEmbed(message) }).catch((e) => console.error('[tournament] Team message failed:', e.message)) ?? null;
+
+// The sign-up post. A running tournament's post that someone deleted is posted again in the sign-up channel. Null when that channel is gone or the post can't be made.
+// The minute sweep calls this, so a deleted post comes back within a minute. The fetch is answered from the message cache while the post is there.
+async function signupMessage(guild, id) {
+  const t = await getTournament(id);
+  const channel = guild.channels.cache.get(t?.signupChannelId);
+  if (!t?.messageId || !channel) return null;
+  let gone = false;
+  const message = await channel.messages.fetch(t.messageId).catch((e) => { gone = e.code === 10008; return null; }); // 10008: Unknown Message, it was deleted
+  if (message || !gone || t.endedAt) return message;
+  const fresh = await channel.send(signupView(t)).catch((e) => console.error('[tournament] Sign-up repost failed:', e.message));
+  if (!fresh) return null;
+  const saved = await change(id, (now) => { if (now.messageId !== t.messageId) return no('moved'); now.messageId = fresh.id; return { ok: true }; });
+  if (!saved.ok) { await fresh.delete().catch(() => null); return null; } // moved or reposted at the same moment
+  return fresh;
+}
 
 // Redraws the sign-up embed (the Teams count).
 async function refreshSignup(guild, id) {
+  const message = await signupMessage(guild, id);
   const t = await getTournament(id);
-  if (!t?.messageId) return;
-  const message = await guild.channels.cache.get(t.signupChannelId)?.messages.fetch(t.messageId).catch(() => null);
   await message?.edit(signupView(t)).catch((e) => console.error('[tournament] Sign-up embed edit failed:', e.message));
+}
+
+// Moves a running tournament's sign-up or review channel. A new sign-up channel gets the sign-up embed and every open invite, and the old posts go.
+// Reviews already posted stay where they are: their buttons still work. Returns { ok: true, t } or { ok: false, reason }.
+async function moveChannels(guild, id, { signupChannelId, reviewChannelId }) {
+  const t = await getTournament(id);
+  for (const channelId of [signupChannelId, reviewChannelId].filter(Boolean)) {
+    if (!guild.channels.cache.get(channelId)?.permissionsFor(guild.members.me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) return no('channelPerms');
+  }
+  const moving = signupChannelId && signupChannelId !== t.signupChannelId;
+  const posted = { invites: [] }; // the new posts: the embed and [teamId, userId, messageId] per invite
+  if (moving) {
+    const channel = guild.channels.cache.get(signupChannelId);
+    posted.embed = await channel.send(signupView(t)).catch((e) => console.error('[tournament] Sign-up post failed:', e.message));
+    if (!posted.embed) return no('channelPerms');
+    for (const team of Object.values(t.teams)) {
+      for (const [userId, inv] of Object.entries(team.invites)) {
+        const message = await channel.send(inviteView(t, team, userId, inv.sub)).catch((e) => console.error('[tournament] Invite post failed:', e.message));
+        if (message) posted.invites.push([team.id, userId, message.id]);
+      }
+    }
+  }
+  const stale = []; // new invite posts whose invite was answered while they were being posted
+  const result = await change(id, (now) => {
+    if (reviewChannelId) now.reviewChannelId = reviewChannelId;
+    if (!moving) return { ok: true, t: now };
+    now.signupChannelId = signupChannelId;
+    now.messageId = posted.embed.id;
+    for (const [teamId, userId, messageId] of posted.invites) {
+      const inv = now.teams[teamId]?.invites[userId];
+      if (inv) inv.messageId = messageId;
+      else stale.push(messageId);
+    }
+    return { ok: true, t: now };
+  });
+  if (!result.ok) {
+    if (moving) for (const messageId of [posted.embed.id, ...posted.invites.map((x) => x[2])]) await deleteMessage(guild, signupChannelId, messageId);
+    return result;
+  }
+  if (!moving) return result;
+  for (const messageId of stale) await deleteMessage(guild, signupChannelId, messageId);
+  const reposted = new Set(posted.invites.map(([teamId, userId]) => `${teamId}:${userId}`));
+  await deleteMessage(guild, t.signupChannelId, t.messageId);
+  for (const team of Object.values(t.teams)) {
+    for (const [userId, inv] of Object.entries(team.invites)) if (reposted.has(`${team.id}:${userId}`)) await deleteMessage(guild, t.signupChannelId, inv.messageId);
+  }
+  return result;
 }
 
 // Everything after a team was removed from the data: its spaces, the embed, and the team that moved up.
 async function afterDisband(guild, t, team, promoted) {
   await removeTeamSpaces(guild, t, team);
   await refreshSignup(guild, t.id);
-  if (promoted) await tellTeam(guild, promoted, `A team dropped out. **${promoted.name}** is off the waiting list and in **${t.name}**.`);
+  if (promoted) await note(guild, t.id, promoted.id, `A team dropped out. **${promoted.name}** is off the waiting list and in **${t.name}**.`);
 }
 
 // ---------- team messages ----------
@@ -399,32 +536,12 @@ function teamModal(t) {
 
 const waitingLine = (place) => (place ? `\n\nThe tournament is full. Your team is **#${place}** on the waiting list. It moves up when a team drops out.` : '');
 
-// The first message in a new team's channel.
-function welcomeText(t, team, place) {
-  return [
-    `**${team.name}** is signed up for **${t.name}**. <@${team.captainId}> is the Captain.${waitingLine(place)}`,
-    '',
-    '**Captain Commands**',
-    '`/team invite` invites a Player or a Substitute.',
-    '`/team remove` takes a player off the team or takes an invite back.',
-    '`/team transfer` hands the team to another player.',
-    '`/team disband` removes the team from the tournament.',
-    '',
-    '**Everyone**',
-    '`/team roster` shows the team.',
-    '`/team leave` leaves the team.',
-    '',
-    'Every player and Substitute has to be verified. Press **Verify** here, or run `/team verify`. A player gets the team role once an organizer approves them.',
-    '',
-    `Rosters lock when sign-ups close, <t:${Math.floor(t.closesAt / 1000)}:R>.`,
-  ].join('\n');
-}
-
 // The invite posted in the sign-up channel. Only the invited member can press its buttons.
 function inviteView(t, team, userId, sub) {
   const id = (answer) => `${INVITE_ID}:${t.id}:${team.id}:${userId}:${answer}`;
   return {
-    content: `<@${userId}>, **${team.name}** invited you to play in **${t.name}** as a ${sub ? 'Substitute' : 'Player'}.`,
+    content: `<@${userId}>`,
+    embeds: [replyEmbed(`**${team.name}** invited you to play in **${t.name}** as a ${sub ? 'Substitute' : 'Player'}.`)],
     components: [new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(id('a')).setLabel('Accept').setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId(id('d')).setLabel('Decline').setStyle(ButtonStyle.Secondary),
@@ -435,15 +552,84 @@ function inviteView(t, team, userId, sub) {
 
 // The roster: an embed.
 function rosterView(t, team) {
-  const line = (id, m) => `<@${id}>${id === team.captainId ? ' (Captain)' : ''}${m.status === 'approved' ? '' : m.verification ? ', in review' : ', not verified yet'}`;
+  const line = (id, m) => `<@${id}>${id === team.captainId ? ', Captain' : ''}${m.status === 'approved' ? '' : m.verification ? ', in review' : ', not verified yet'}`;
   const of = (sub) => Object.entries(team.members).filter(([, m]) => Boolean(m.sub) === sub).map(([id, m]) => line(id, m));
-  const invited = Object.entries(team.invites).map(([id, m]) => `<@${id}> (${m.sub ? 'Substitute' : 'Player'})`);
+  const invited = Object.entries(team.invites).map(([id, m]) => `<@${id}>, ${m.sub ? 'Substitute' : 'Player'}`);
   const place = waitingPlace(t, team.id);
   const embed = new EmbedBuilder().setColor(BRAND_COLOR).setTitle(team.name).setDescription(place ? `**${t.name}**\nWaiting List: **#${place}**` : `**${t.name}**`)
-    .addFields({ name: `Players (${of(false).length} / ${t.teamSize})`, value: of(false).join('\n') || 'None' });
-  if (t.substitutes) embed.addFields({ name: `Substitutes (${of(true).length} / ${t.substitutes})`, value: of(true).join('\n') || 'None' });
+    .addFields({ name: `Players: ${of(false).length} / ${t.teamSize}`, value: of(false).join('\n') || 'None' });
+  if (t.substitutes) embed.addFields({ name: `Substitutes: ${of(true).length} / ${t.substitutes}`, value: of(true).join('\n') || 'None' });
   if (invited.length) embed.addFields({ name: 'Invited', value: invited.join('\n') });
   return embed;
+}
+
+// The team panel: one pinned message in the team channel, redrawn on every roster change. team.log keeps the last LOG_KEEP events; the panel shows the newest LOG_SHOWN.
+const LOG_KEEP = 30;
+const LOG_SHOWN = 8;
+const logLine = (e) => `<t:${Math.floor(e.at / 1000)}:R> ${e.text}`;
+
+function teamPanel(t, team, now = Date.now()) {
+  const place = waitingPlace(t, team.id);
+  const lock = isClosed(t, now) ? 'Sign-ups are closed. Rosters are locked.' : `Rosters lock when sign-ups close, <t:${Math.floor(t.closesAt / 1000)}:R>.`;
+  const embed = rosterView(t, team).setDescription([
+    `Signed up for **${t.name}**. <@${team.captainId}> is the Captain.${waitingLine(place)}`,
+    '',
+    'Every player and Substitute has to be verified. Press **Verify** or run `/team verify`. A player gets the team role once an organizer approves them.',
+    '',
+    lock,
+  ].join('\n'));
+  const recent = (team.log ?? []).slice(-LOG_SHOWN).reverse().map(logLine);
+  while (recent.join('\n').length > 1024) recent.pop();
+  if (recent.length) embed.addFields({ name: 'Recent Activity', value: recent.join('\n') });
+  embed.addFields(
+    { name: 'Captain Commands', value: '`/team invite` invites a Player or a Substitute.\n`/team remove` takes a player off the team or takes an invite back.\n`/team transfer` hands the team to another player.\n`/team disband` removes the team from the tournament.' },
+    { name: 'Everyone', value: '`/team roster` shows the team.\n`/team leave` leaves the team.' },
+  );
+  const row = verifyButton(t.id).addComponents(new ButtonBuilder().setCustomId(`${HISTORY_ID}:${t.id}:${team.id}`).setLabel('History').setStyle(ButtonStyle.Secondary));
+  return { content: '', embeds: [embed], components: [row], allowedMentions: { parse: [] } };
+}
+
+// The team's whole saved log, for the History button.
+function historyView(team) {
+  const lines = [...(team.log ?? [])].reverse().map(logLine);
+  while (lines.join('\n').length > 4000) lines.pop();
+  return new EmbedBuilder().setColor(BRAND_COLOR).setTitle(`${team.name} History`).setDescription(lines.join('\n') || 'Nothing has happened yet.');
+}
+
+// The team's panel message: the saved one, else the old welcome message (the Bot's first post with a Verify button), else null.
+async function findPanel(channel, team) {
+  if (team.panelId) {
+    const saved = await channel.messages.fetch(team.panelId).catch(() => null);
+    if (saved) return saved;
+  }
+  const first = await channel.messages.fetch({ after: channel.id, limit: 20 }).catch(() => null);
+  return first?.filter((m) => m.author.id === channel.client.user.id && m.components[0]?.components.some((c) => c.customId?.startsWith(`${VERIFY_ID}:`)))
+    .sort((a, b) => a.createdTimestamp - b.createdTimestamp).first() ?? null;
+}
+
+// Redraws the team panel in the team channel, or posts and pins it when there is none. Nothing when the team has no channel.
+// ponytail: two events at the same moment on a team with no panel yet can post two; add a per-team lock if that shows up.
+async function refreshPanel(guild, id, teamId) {
+  const t = await getTournament(id);
+  const team = t?.teams[teamId];
+  const channel = guild.channels.cache.get(team?.textId);
+  if (!channel) return;
+  const view = teamPanel(t, team);
+  let message = await findPanel(channel, team);
+  if (message) await message.edit(view).catch((e) => console.error('[tournament] Team panel edit failed:', e.message));
+  else message = await channel.send(view).catch((e) => console.error('[tournament] Team panel post failed:', e.message));
+  if (!message) return;
+  if (team.panelId !== message.id) await editTeam(id, teamId, (saved) => { saved.panelId = message.id; });
+  if (message.pinned) return;
+  await message.pin('Team panel').catch((e) => console.error('[tournament] Team panel pin failed:', e.message));
+  const notice = (await channel.messages.fetch({ limit: 5 }).catch(() => null))?.find((m) => m.type === MessageType.ChannelPinnedMessage && m.reference?.messageId === message.id);
+  await notice?.delete().catch(() => null);
+}
+
+// Adds a line to the team's log and redraws its panel. The roster events go here; nothing new is posted in the team channel.
+async function note(guild, id, teamId, text, now = Date.now()) {
+  await editTeam(id, teamId, (team) => { team.log = [...(team.log ?? []), { at: now, text }].slice(-LOG_KEEP); });
+  return refreshPanel(guild, id, teamId);
 }
 
 module.exports = {
@@ -455,6 +641,8 @@ module.exports = {
   WHY_NOT,
   organizerRoles,
   setOrganizerRole,
+  verifiedRole,
+  setVerifiedRole,
   isOrganizer,
   parseTime,
   createTournament,
@@ -476,7 +664,11 @@ module.exports = {
   teamsInOrder,
   waitingPlace,
   addTeam,
+  importTeam,
   editTeam,
+  askRename,
+  answerRename,
+  renameTeamSpaces,
   invite,
   answerInvite,
   removeMember,
@@ -490,15 +682,24 @@ module.exports = {
   nextUp,
   count,
   makeTeamSpaces,
+  hidden,
+  categoryWithRoom,
   removeTeamSpaces,
   deleteMessage,
   takeRole,
   giveRole,
   tellTeam,
+  signupMessage,
   refreshSignup,
+  moveChannels,
   afterDisband,
   teamModal,
-  welcomeText,
   inviteView,
   rosterView,
+  HISTORY_ID,
+  teamPanel,
+  historyView,
+  refreshPanel,
+  note,
+  asEmbed,
 };

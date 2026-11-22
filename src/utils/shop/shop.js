@@ -3,7 +3,7 @@
 // Rules are in.
 const path = require('node:path');
 const { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder } = require('discord.js');
-const { getUser, progress, MAX_LEVEL, REJUV_MAX } = require('../economy/xp');
+const { getUser, progress, maxLevel, REJUV_MAX } = require('../economy/xp');
 const { SCALE } = require('../economy/economy');
 const { getHideout } = require('./hideout');
 const { shopConfig } = require('./shopSettings');
@@ -41,7 +41,6 @@ const SHOP_ICON = path.join(ASSETS, 'shop', 'art', 'shop_icon.png'); // deadlock
 // The Shopkeeper greets you on the first screen with one of these.
 const GREETINGS = [
   "Come on in! Everything on the shelf's got a price, and I only take Souls. No IOUs.",
-  'Finest merchandise this side of the river. You touch it, you bought it.',
   "Browse all you want, pal. Just don't fog up the glass.",
   "Back again? I knew you had taste. Let's see what's burnin' a hole in your pocket.",
 ];
@@ -53,9 +52,11 @@ const SECTIONS = [
   { value: 'hero-cards', label: 'Hero Cards', description: (c) => `Put a hero on your /rank card. ${fmt(c.price('icon'))} or ${fmt(c.price('portrait'))} Souls`, emoji: null },
   { value: 'soul-boost', label: 'Soul Boost', description: (c) => `2× XP and Souls for 1 hour. ${fmt(c.price('boost'))} Souls`, emoji: 'souls' },
   { value: 'rejuv', label: 'Rejuv', description: (c) => `Saves a broken /urn streak. ${fmt(c.price('rejuv'))} Souls, carry up to 3`, emoji: 'rejuv' },
-  { value: 'hideout', label: 'Hideout', description: (c) => `Your own private VC + text channel. ${fmt(c.price('hideout'))} Souls, level ${c.hideoutLevel}+`, emoji: 'hideout' },
-  { value: 'color-role', label: 'Color Role', description: (c) => `A role with your own name and color. ${fmt(c.price('color'))} Souls`, emoji: null },
+  { value: 'hideout', label: 'Hideout', description: (c) => `A voice and text channel you control. ${fmt(c.price('hideout'))} Souls, Level ${c.hideoutLevel}+`, emoji: 'hideout' },
+  { value: 'color-role', label: 'Color Role', description: (c) => `Your name in any color you pick. ${fmt(c.price('color'))} Souls`, emoji: null },
 ];
+// Color Role's dropdown emoji: a Remling, a different color each time the dropdown is drawn.
+const REMLINGS = ['remling_red', 'remling_yellow', 'remling_green', 'remling_blue', 'remling_pink'];
 
 // The sections on sale in `guildId`'s Shop: the ones staff left on (/shop-config); Hideouts only in Fairfax
 // (they are built for its channels and category); the Daily Deal only while there is one (dailyDeal.js).
@@ -67,14 +68,14 @@ function sectionRow(member, current, heroSlug, cfg) {
   return new ActionRowBuilder().addComponents(
     new StringSelectMenuBuilder()
       .setCustomId(`${SECTION_ID}:${member.id}`)
-      .setPlaceholder('Pick a section')
+      .setPlaceholder('Pick a Section')
       .addOptions(
         onSale(cfg, member.guild.id).map((s) => ({
           label: s.label,
           value: s.value,
           description: s.description(cfg),
           // Hero Cards shows the member's equipped hero
-          emoji: heroEmoji(member.guild, s.value === 'hero-cards' ? heroSlug : s.emoji),
+          emoji: heroEmoji(member.guild, s.value === 'hero-cards' ? heroSlug : s.value === 'color-role' ? pickRandom(REMLINGS) : s.emoji),
           default: s.value === current,
         })),
       ),
@@ -105,7 +106,8 @@ function shopPage(member, user, cfg, { section, file, text, png, buttons }) {
 async function shopView(member) {
   const user = await getUser(member.id);
   const cfg = await shopConfig(member.guild.id);
-  const { level, into, need } = progress(user.xp);
+  const max = await maxLevel();
+  const { level, into, need } = progress(user.xp, max);
   const png = await renderShopBanner({ name: member.displayName, level, fill: need ? into / need : 1, souls: user.souls, heroSlug: equippedHero(user) });
   const empty = onSale(cfg, member.guild.id).length ? '' : "\n\nShelves are bare right now. Staff haven't put anything out.";
   return shopPage(member, user, cfg, { section: null, file: 'shop', text: pickRandom(GREETINGS) + empty, png });
@@ -119,15 +121,16 @@ async function heroCardsView(member, slug = null, style = 'portrait') {
   const art = hero ? await heroArt(hero.slug, style) : null;
   const user = await getUser(member.id);
   const cfg = await shopConfig(member.guild.id);
-  const { level, into, need } = progress(user.xp);
-  const png = await renderRankCard({ name: member.displayName, level, into, need, souls: user.souls, maxLevel: MAX_LEVEL, hero: art });
+  const max = await maxLevel();
+  const { level, into, need } = progress(user.xp, max);
+  const png = await renderRankCard({ name: member.displayName, level, into, need, souls: user.souls, maxLevel: max, hero: art });
   const key = hero ? `${hero.slug}:${style}` : null;
   const owned = key && user.cards.includes(key);
   const equipped = key === user.card;
   const file = `card_${hero ? `${hero.slug}_${style}` : 'plain'}.png`; // a new name per card so Discord doesn't reuse the old image
 
   // The Shopkeeper's words.
-  const card = hero && `**${hero.name}** card (${STYLES[style].label})`;
+  const card = hero && `**${hero.name}** card, ${STYLES[style].label}`;
   const embed = new EmbedBuilder()
     .setColor(art ? cardColor(art.color) : CARD_COLOR)
     .setTitle(hero ? `Hero Cards: ${hero.name}` : 'Hero Cards')
@@ -175,7 +178,7 @@ async function heroCardsView(member, slug = null, style = 'portrait') {
     const action = new ButtonBuilder().setStyle(ButtonStyle.Success);
     if (equipped) action.setCustomId(`${EQUIP_ID}:${member.id}:${hero.slug}:${style}`).setLabel('Equipped').setDisabled(true);
     else if (owned) action.setCustomId(`${EQUIP_ID}:${member.id}:${hero.slug}:${style}`).setLabel('Equip');
-    else action.setCustomId(`${BUY_ID}:${member.id}:${hero.slug}:${style}`).setLabel(`Buy (${fmt(price)})`).setDisabled(user.souls < price);
+    else action.setCustomId(`${BUY_ID}:${member.id}:${hero.slug}:${style}`).setLabel(`Buy: ${fmt(price)}`).setDisabled(user.souls < price);
     components.push(
       new ActionRowBuilder().addComponents(
         ...Object.entries(STYLES).map(([k, s]) =>
@@ -232,7 +235,7 @@ async function soulBoostView(member, now = Date.now(), deal = null) {
     buttons: [
       new ButtonBuilder()
         .setCustomId(`${sale ? DEAL_ID : BOOST_ID}:${member.id}`)
-        .setLabel(`${active ? 'Add an Hour' : 'Buy'} (${fmt(price)})`)
+        .setLabel(`${active ? 'Add an Hour' : 'Buy'}: ${fmt(price)}`)
         .setStyle(ButtonStyle.Success)
         .setDisabled(user.souls < price || !!sale?.used),
     ],
@@ -272,7 +275,7 @@ async function rejuvView(member, deal = null) {
     buttons: [
       new ButtonBuilder()
         .setCustomId(`${sale ? DEAL_ID : REJUV_ID}:${member.id}`)
-        .setLabel(`Buy (${fmt(price)})`)
+        .setLabel(`Buy: ${fmt(price)}`)
         .setStyle(ButtonStyle.Success)
         .setDisabled(full || user.souls < price || !!sale?.used),
     ],
@@ -285,7 +288,8 @@ async function hideoutView(member) {
   const cfg = await shopConfig(member.guild.id);
   const price = cfg.price('hideout');
   const owned = await getHideout(member.id);
-  const { level, into, need } = progress(user.xp);
+  const max = await maxLevel();
+  const { level, into, need } = progress(user.xp, max);
   const png = await renderItemPage({
     item: 'hideout',
     tier: 4,
@@ -293,11 +297,11 @@ async function hideoutView(member) {
     title: 'HIDEOUT',
     subtitle: 'A PLACE TO LAY LOW',
     lines: [
-      'A private voice channel + a matching text channel',
-      ['Named ', `"${member.displayName}'s Hideout"`, ' (rename once a day)'],
-      'Only you, staff and members you add get in',
-      'Control panel pinned in your text channel',
-      'Yours for good, even if you leave and come back',
+      'A voice channel and a text channel of your own',
+      ['Named ', `"${member.displayName}'s Hideout"`, ', rename once a day'],
+      'Locked to everyone but you, staff and who you add',
+      'Control panel pinned in the text channel',
+      'Kept if you leave the server',
     ],
     cells: [
       { kind: 'level', label: 'LEVEL NEEDED', value: String(cfg.hideoutLevel), ok: level >= cfg.hideoutLevel },
@@ -312,7 +316,7 @@ async function hideoutView(member) {
     buy.setCustomId(`${HIDEOUT_BUY_ID}:${member.id}`).setLabel('Owned').setDisabled(true);
     if (owned.textId) buttons.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Go to Your Hideout').setURL(`https://discord.com/channels/${member.guild.id}/${owned.textId}`));
   } else {
-    buy.setCustomId(`${HIDEOUT_BUY_ID}:${member.id}`).setLabel(`Buy (${fmt(price)})`).setDisabled(level < cfg.hideoutLevel || user.souls < price);
+    buy.setCustomId(`${HIDEOUT_BUY_ID}:${member.id}`).setLabel(`Buy: ${fmt(price)}`).setDisabled(level < cfg.hideoutLevel || user.souls < price);
   }
   return shopPage(member, user, cfg, {
     section: 'hideout',
@@ -357,7 +361,7 @@ async function colorRoleView(member) {
     buttons: [
       new ButtonBuilder()
         .setCustomId(`${COLOR_ID}:${member.id}`)
-        .setLabel(role ? `Recolor (${fmt(price)})` : `Buy (${fmt(price)})`)
+        .setLabel(role ? `Recolor: ${fmt(price)}` : `Buy: ${fmt(price)}`)
         .setStyle(ButtonStyle.Success)
         .setDisabled(user.souls < price),
     ],
@@ -387,9 +391,10 @@ async function dealView(member, now = Date.now()) {
   if (deal.key === 'boost') return soulBoostView(member, now, deal);
   if (deal.key === 'rejuv') return rejuvView(member, deal);
   const hero = getHero(deal.slug);
-  const { level, into, need } = progress(user.xp);
-  const png = await renderRankCard({ name: member.displayName, level, into, need, souls: user.souls, maxLevel: MAX_LEVEL, hero: await heroArt(hero.slug, deal.key) });
-  const card = `**${hero.name}** card (${STYLES[deal.key].label})`;
+  const max = await maxLevel();
+  const { level, into, need } = progress(user.xp, max);
+  const png = await renderRankCard({ name: member.displayName, level, into, need, souls: user.souls, maxLevel: max, hero: await heroArt(hero.slug, deal.key) });
+  const card = `**${hero.name}** card, ${STYLES[deal.key].label}`;
   const owned = user.cards.includes(`${hero.slug}:${deal.key}`);
   const sale = onDeal(user, deal, `the ${card}`);
   return shopPage(member, user, cfg, {
@@ -400,7 +405,7 @@ async function dealView(member, now = Date.now()) {
     buttons: [
       new ButtonBuilder()
         .setCustomId(`${DEAL_ID}:${member.id}`)
-        .setLabel(owned ? 'Owned' : `Buy (${fmt(deal.price)})`)
+        .setLabel(owned ? 'Owned' : `Buy: ${fmt(deal.price)}`)
         .setStyle(ButtonStyle.Success)
         .setDisabled(owned || sale.used || user.souls < deal.price),
     ],
@@ -425,7 +430,7 @@ const SECTION_VIEWS = Object.fromEntries(
 // `price` (and `level`) are this server's, from shopConfig.
 const receipts = {
   card(result, slug, style, price) {
-    const card = `**${getHero(slug)?.name ?? slug}** card (${STYLES[style].label})`;
+    const card = `**${getHero(slug)?.name ?? slug}** card, ${STYLES[style].label}`;
     if (result.ok) return `You bought the ${card} for ${boldSouls(price)}. It's on your \`/rank\` now.`;
     return result.reason === 'owned' ? `You already own the ${card}.` : `The ${card} costs ${boldSouls(price)}, and you don't have that much.`;
   },
@@ -436,7 +441,7 @@ const receipts = {
   rejuv(result, price) {
     if (result.ok) return `${rejuvIcon()}Rejuv bought for ${boldSouls(price)}. You're carrying ${result.user.rejuvs} / ${REJUV_MAX}.`;
     return result.reason === 'full'
-      ? `You're already carrying the max (${REJUV_MAX} ${rejuvIcon()}Rejuvs). Use one first.`
+      ? `You're already carrying the max of ${REJUV_MAX} ${rejuvIcon()}Rejuvs. Use one first.`
       : `A ${rejuvIcon()}Rejuv costs ${boldSouls(price)}, and you don't have that much.`;
   },
   hideout(result, record, price, level) {

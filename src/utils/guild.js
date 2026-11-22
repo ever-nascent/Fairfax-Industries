@@ -8,13 +8,19 @@ const ourGuild = (client) => client.guilds.cache.get(GUILD_ID) ?? null;
 
 // The emoji called `name`: the bot's own app emoji (assets/emojis, uploaded at startup by appEmojis.js; works in every server), else
 // the one in `guild`, else the home server's. Undefined if none has it.
-const emojiNamed = (guild, name) => require('./appEmojis').appEmoji(name) ?? guild?.emojis.cache.find((e) => e.name === name) ?? (guild?.client?.guilds && ourGuild(guild.client))?.emojis.cache.find((e) => e.name === name);
+const emojiNamed = (guild, name) => {
+  const hasName = (emoji) => emoji.name === name;
+  return require('./appEmojis').appEmoji(name)
+    ?? guild?.emojis.cache.find(hasName)
+    ?? (guild?.client?.guilds && ourGuild(guild.client))?.emojis.cache.find(hasName);
+};
 
 // The channel with `savedId`, else the one named `options.name` of `options.type`, else a new one made with
 // `options` (as for guild.channels.create). Looks in the channel cache, so fetch the channels first.
 async function findOrCreateChannel(guild, options, savedId) {
   const { cache } = guild.channels;
-  const found = cache.get(savedId) ?? cache.find((c) => c.type === options.type && c.name === options.name);
+  const found = cache.get(savedId)
+    ?? cache.find((channel) => channel.type === options.type && channel.name === options.name);
   if (found) return found;
   const channel = await guild.channels.create(options);
   console.log(`[setup] Created ${options.type === ChannelType.GuildCategory ? 'category ' : '#'}${options.name}`);

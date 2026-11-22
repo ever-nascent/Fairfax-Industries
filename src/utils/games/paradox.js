@@ -334,9 +334,9 @@ async function view(id, game) {
     const oneWay = game.hour === 1 || game.hour === 12;
     const lead = game.history.length === 1 ? '' : right === null ? 'Free spin. ' : 'Called it! ';
     lines.push(oneWay ? `${lead}The hand can only go one way from here. Spin again for free.` : `${lead}Higher or lower?`);
-    fields = [['Hour', now], ['Prize', game.prize > game.bet ? game.prize : 'None yet'], ['Bet', game.bet]];
+    fields = [['Hour', now], ['Prize', game.prize > game.bet ? game.prize : 'None Yet'], ['Bet', game.bet]];
     buttons = moves(game).map((m) => {
-      if (m === 'cash') return [m, `Cash Out (${fmt(game.prize)})`, ButtonStyle.Success];
+      if (m === 'cash') return [m, `Cash Out: ${fmt(game.prize)}`, ButtonStyle.Success];
       if (m === 'spin') return [m, 'Spin Again', ButtonStyle.Primary];
       return [m, `${m === 'higher' ? 'Higher' : 'Lower'} (×${multiplier(game.hour, m, game.prize <= game.bet)})`, ButtonStyle.Primary];
     });

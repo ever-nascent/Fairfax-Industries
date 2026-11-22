@@ -47,7 +47,7 @@ const shown = (it) => !!it && (timed(it) || stacksOf(it) > 0);
 // The hero screen (out of a fight): an active item says Active with its cooldown, a passive with a proc timer its cooldown, the rest Passive.
 const itemOutOfFight = (it) => {
   const cd = Math.round(it.cooldown || 0);
-  return it.active ? `Active${cd ? ` (${cooldownText(`${cd}s`)})` : ''}` : it.infos.some((i) => i.Cooldown) && cd ? cooldownText(`${cd}s`) : 'Passive';
+  return it.active ? `Active${cd ? `, ${cooldownText(`${cd}s`)}` : ''}` : it.infos.some((i) => i.Cooldown) && cd ? cooldownText(`${cd}s`) : 'Passive';
 };
 // An ability on the hero screen: Locked, its cooldown, or Passive (no cooldown).
 const abilityOutOfFight = (a, locked) => {

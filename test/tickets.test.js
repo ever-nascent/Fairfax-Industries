@@ -35,7 +35,20 @@ test('a panel with its own support role overrides the server list', async () => 
   assert.ok(!K.isStaff(s, member('a', ['r1']), new PermissionsBitField(), panel));
   assert.deepStrictEqual((await K.guildPanels('g1')).map((p) => p.name), ['Help']);
   assert.deepStrictEqual(await K.guildPanels('g2'), []);
-  assert.strictEqual(K.panelMessage(panel).components[0].toJSON().components[0].custom_id, `ticket_open:${panel.id}`);
+  const shown = K.panelMessage(panel, { name: 'DEADLOCK RUMBLE', iconURL: () => null });
+  assert.strictEqual(shown.components[0].toJSON().components[0].custom_id, `ticket_open:${panel.id}`);
+  const embed = shown.embeds[0].toJSON();
+  assert.strictEqual(embed.description, 'Need help? Press **Open A Ticket** to speak with a Staff member.');
+  assert.deepStrictEqual(embed.fields.map((f) => f.name), ['Visible To', 'Limit', 'Transcript']);
+});
+
+test("a ticket's first message shows who claimed it; thread tickets have no claiming", () => {
+  const t = { openerId: 'op', number: 42, createdAt: 0, claimedBy: null, thread: false };
+  const value = (fields, name) => fields.find((f) => f.name === name)?.value;
+  assert.strictEqual(value(K.introFields(t), 'Ticket'), '**#0042**');
+  assert.strictEqual(value(K.introFields(t), 'Status'), 'Waiting For Staff');
+  assert.strictEqual(value(K.introFields({ ...t, claimedBy: 'st' }), 'Claimed By'), '<@st>');
+  assert.strictEqual(value(K.introFields({ ...t, thread: true }), 'Status'), undefined);
 });
 
 test('overwrites hide the channel, let the opener and staff in, and mute other staff on a claim', () => {
@@ -89,7 +102,8 @@ test('close requests: one at a time, only an overdue one is swept', async () => 
 
 test('commands and routes are well formed', () => {
   assert.deepStrictEqual(ticket.data.toJSON().options.map((o) => o.name),
-    ['open', 'close', 'closerequest', 'add', 'remove', 'rename', 'reopen', 'on-call', 'autoclose-exclude', 'claim', 'unclaim', 'transfer', 'switchpanel']);
+    ['open', 'close', 'closerequest', 'add', 'remove', 'rename', 'reopen', 'on-call', 'autoclose-exclude', 'claim', 'unclaim', 'transfer', 'switchpanel', 'tag', 'stats']);
+  assert.deepStrictEqual(ticket.data.toJSON().options.at(-1).options.map((o) => o.name), ['user', 'server'], '/ticket stats user|server');
   assert.ok(config.data.toJSON().options.length <= 25);
   const click = (id) => ({ isButton: () => true, isModalSubmit: () => false, customId: `${id}:abc` });
   const submit = (id) => ({ isButton: () => false, isModalSubmit: () => true, customId: `${id}:abc` });

@@ -3,16 +3,21 @@
 // Both go through `act`. Staff set it up with `/tempvoice`. Everything is per server (keys are channel ids).
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, ModalBuilder, OverwriteType, PermissionFlagsBits: P,
-  TextInputBuilder, TextInputStyle,
+  StringSelectMenuBuilder, TextInputBuilder, TextInputStyle,
 } = require('discord.js');
 const { getStore } = require('../../storage');
 const { BRAND_COLOR } = require('../../config');
 const { findPhrase, getPhrases } = require('./censor');
 
-const PANEL_ID = 'tv'; // custom ids: tv:<action> (panel button), tv:<action>:pick | modal, tv:admit|deny:<room id>:<user id>
+const PANEL_ID = 'tv'; // custom ids: tv:menu (the panel's dropdown), tv:<action> (a group's button), tv:<action>:pick | modal, tv:admit|deny:<room id>:<user id>
 const MAX_LIST = 40; // trusted / blocked / invited each (a channel holds 100 permission entries)
-const DEFAULT_TEMPLATE = "{user}'s Channel";
-const REGIONS = ['us-east', 'us-west', 'us-central', 'us-south', 'brazil', 'rotterdam', 'bucharest', 'hongkong', 'india', 'japan', 'russia', 'singapore', 'south-korea', 'southafrica', 'sydney'];
+const DEFAULT_TEMPLATE = "{user}'s Voice Channel";
+// What the bot needs where it makes rooms: making them, setting their permissions and moving members in.
+const NEEDS = ['ViewChannel', 'Connect', 'ManageChannels', 'ManageRoles', 'MoveMembers'];
+// Discord's voice region ids and the names members see.
+const REGIONS = { 'us-east': 'US East', 'us-west': 'US West', 'us-central': 'US Central', 'us-south': 'US South', brazil: 'Brazil', rotterdam: 'Rotterdam', bucharest: 'Bucharest',
+  hongkong: 'Hong Kong', india: 'India', japan: 'Japan', russia: 'Russia', singapore: 'Singapore', 'south-korea': 'South Korea', southafrica: 'South Africa', sydney: 'Sydney' };
+const regionChoices = () => [{ name: 'Automatic', value: 'auto' }, ...Object.entries(REGIONS).map(([value, name]) => ({ name, value }))];
 
 const configs = () => getStore('tempvoiceConfig'); // creator channel id -> { guildId, categoryId, interfaceId, template, limit, bitrate }
 const rooms = () => getStore('tempvoiceRooms'); // room channel id -> { guildId, creatorId, ownerId, trusted, blocked, invited, locked, hidden, waitingId }
@@ -25,7 +30,9 @@ const fill = (template, member, n) => template.replaceAll('{user}', member.displ
 const remember = (member, patch) => saved().update(`${member.guild.id}:${member.id}`, (s) => ({ ...(s ?? {}), ...patch }));
 
 // Everything a room's channel permissions say, rebuilt from the record (later entries win: blocked last, owner never blocked).
-function overwrites(guild, rec) {
+// `where` is the room, or the category it goes in (null: none). Discord refuses permissions that grant or deny something the bot
+// doesn't have there itself (a category that denies Send Messages made every room fail), so those are left out.
+function overwrites(guild, rec, where) {
   const map = new Map();
   const put = (id, type, allow = [], deny = []) => map.set(id, { id, type, allow, deny });
   put(guild.roles.everyone.id, OverwriteType.Role, [], [...(rec.locked ? [P.Connect] : []), ...(rec.hidden ? [P.ViewChannel] : [])]);
@@ -33,9 +40,10 @@ function overwrites(guild, rec) {
   for (const id of rec.blocked) put(id, OverwriteType.Member, [], [P.ViewChannel, P.Connect]);
   put(rec.ownerId, OverwriteType.Member, [P.ViewChannel, P.Connect, P.Speak]);
   put(guild.members.me.id, OverwriteType.Member, [P.ViewChannel, P.Connect, P.ManageChannels, P.MoveMembers, P.SendMessages, P.EmbedLinks]);
-  return [...map.values()];
+  const mine = where ? guild.members.me.permissionsIn(where) : guild.members.me.permissions;
+  return [...map.values()].map((o) => ({ ...o, allow: o.allow.filter((f) => mine.has(f)), deny: o.deny.filter((f) => mine.has(f)) }));
 }
-const sync = (ch, rec) => ch.permissionOverwrites.set(overwrites(ch.guild, rec));
+const sync = (ch, rec) => ch.permissionOverwrites.set(overwrites(ch.guild, rec, ch));
 
 async function roomOf(member) {
   const ch = member.voice?.channel;
@@ -62,7 +70,7 @@ async function createRoom(member, creatorId, cfg) {
     const bitrate = mem.bitrate ?? cfg.bitrate;
     const ch = await guild.channels.create({
       name, type: ChannelType.GuildVoice, parent: cfg.categoryId, userLimit: mem.limit ?? cfg.limit ?? 0,
-      ...(bitrate ? { bitrate: Math.min(bitrate, guild.maximumBitrate) } : {}), permissionOverwrites: overwrites(guild, rec),
+      ...(bitrate ? { bitrate: Math.min(bitrate, guild.maximumBitrate) } : {}), permissionOverwrites: overwrites(guild, rec, guild.channels.cache.get(cfg.categoryId) ?? null),
     });
     await rooms().set(ch.id, rec);
     if (!(await member.voice.setChannel(ch).then(() => true, () => false))) await removeRoom(ch); // they left before the move
@@ -155,7 +163,7 @@ async function act(member, action, input) {
     }
     case 'limit': {
       const n = Number(input);
-      if (!Number.isInteger(n) || n < 0 || n > 99) return 'Pick a number from **0** to **99** (**0** = no limit).';
+      if (!Number.isInteger(n) || n < 0 || n > 99) return 'Pick a number from **0** to **99**. **0** is no limit.';
       await ch.setUserLimit(n);
       await remember(member, { limit: n });
       return n ? `User limit set to **${n}**.` : 'User limit removed.';
@@ -171,7 +179,7 @@ async function act(member, action, input) {
     case 'lock': rec.locked = !rec.locked; await save(); return rec.locked ? 'Locked. Only trusted and invited members can join.' : 'Unlocked. Anyone can join.';
     case 'hide': rec.hidden = !rec.hidden; await save(); return rec.hidden ? 'Hidden. Only trusted and invited members can see the channel.' : 'The channel is visible again.';
     case 'nsfw': await ch.setNSFW(!ch.nsfw).catch(() => null); return ch.nsfw ? 'Marked **NSFW**.' : 'No longer **NSFW**.';
-    case 'region': await ch.setRTCRegion(input === 'auto' ? null : input); return `Region set to **${input === 'auto' ? 'Automatic' : input}**.`;
+    case 'region': await ch.setRTCRegion(input === 'auto' ? null : input); return `Region set to **${input === 'auto' ? 'Automatic' : REGIONS[input] ?? input}**.`;
     case 'thread': {
       const thread = await ch.threads.create({ name: `${member.displayName}'s Thread`.slice(0, 100), autoArchiveDuration: 1440 }).catch(() => null);
       return thread ? `Thread started: ${thread}` : "Discord wouldn't start a thread in this channel.";
@@ -234,37 +242,34 @@ async function act(member, action, input) {
 
 const button = (action, label, style = ButtonStyle.Secondary) => new ButtonBuilder().setCustomId(`${PANEL_ID}:${action}`).setLabel(label).setStyle(style);
 
+// The panel's dropdown: each group opens its own buttons (at most 4), privately, for whoever picked it.
+const GROUPS = {
+  channel: { label: 'Channel', buttons: [['name', 'Name'], ['limit', 'Limit'], ['bitrate', 'Bitrate'], ['region', 'Region']] },
+  access: { label: 'Access', buttons: [['lock', 'Lock / Unlock'], ['hide', 'Hide / Show'], ['waiting', 'Waiting Room']] },
+  members: { label: 'Members', buttons: [['invite', 'Invite'], ['trust', 'Trust'], ['untrust', 'Untrust'], ['kick', 'Kick']] },
+  blocking: { label: 'Blocking', buttons: [['block', 'Block'], ['unblock', 'Unblock']] },
+  extras: { label: 'Extras', buttons: [['nsfw', 'NSFW'], ['thread', 'Thread']] },
+  ownership: { label: 'Ownership', buttons: [['claim', 'Claim'], ['transfer', 'Transfer'], ['delete', 'Delete', ButtonStyle.Danger]] },
+};
+
 function panelView() {
   const embed = new EmbedBuilder()
     .setColor(BRAND_COLOR)
     .setTitle('Voice Channel Controls')
-    .setDescription([
-      'Join a Creator Channel to get your own voice channel. Use these buttons while you are in it. Only the owner can use them, and the channel is deleted when it is empty.',
-      '',
-      '**Channel**',
-      'Name, Limit, Bitrate, Region, NSFW, Thread',
-      '**Access**',
-      'Lock, Hide, Waiting Room, Trust, Untrust, Invite, Block, Unblock, Kick',
-      '**Ownership**',
-      'Claim, Transfer, Delete',
-    ].join('\n'));
-  const row = (...b) => new ActionRowBuilder().addComponents(...b);
-  return {
-    embeds: [embed],
-    components: [
-      row(button('name', 'Name'), button('limit', 'Limit'), button('bitrate', 'Bitrate'), button('region', 'Region'), button('nsfw', 'NSFW')),
-      row(button('lock', 'Lock / Unlock'), button('hide', 'Hide / Show'), button('waiting', 'Waiting Room'), button('thread', 'Thread')),
-      row(button('trust', 'Trust'), button('untrust', 'Untrust'), button('invite', 'Invite'), button('block', 'Block'), button('unblock', 'Unblock')),
-      row(button('kick', 'Kick'), button('claim', 'Claim'), button('transfer', 'Transfer'), button('delete', 'Delete', ButtonStyle.Danger)),
-    ],
-  };
+    .setDescription('Join a Creator Channel to get your own voice channel. It is deleted when it is empty.\n\nPick what you want to change below while you are in your channel. Only the owner can change it.');
+  const menu = new StringSelectMenuBuilder().setCustomId(`${PANEL_ID}:menu`).setPlaceholder('Change Your Channel')
+    .addOptions(Object.entries(GROUPS).map(([value, g]) => ({ label: g.label, value, description: g.buttons.map(([, l]) => l).join(', ') })));
+  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(menu)] };
 }
+
+// The buttons for one group of the panel.
+const groupRow = (key) => new ActionRowBuilder().addComponents(...GROUPS[key].buttons.map(([action, label, style]) => button(action, label, style)));
 
 // The pop-up for Name, Limit and Bitrate.
 function inputModal(action, current) {
   const spec = {
     name: ['Rename Channel', 'New Name', TextInputStyle.Short, current?.name, 100],
-    limit: ['User Limit', 'Users (0 = no limit)', TextInputStyle.Short, String(current?.userLimit ?? 0), 2],
+    limit: ['User Limit', 'Users, 0 for No Limit', TextInputStyle.Short, String(current?.userLimit ?? 0), 2],
     bitrate: ['Bitrate', 'Bitrate in kbps', TextInputStyle.Short, String(Math.round((current?.bitrate ?? 64000) / 1000)), 3],
   }[action];
   return new ModalBuilder().setCustomId(`${PANEL_ID}:${action}:modal`).setTitle(spec[0]).addComponents(
@@ -319,4 +324,4 @@ async function reconcile(guild) {
   }
 }
 
-module.exports = { PANEL_ID, REGIONS, DEFAULT_TEMPLATE, configs, rooms, roomOf, act, answerWaiting, panelView, inputModal, onVoiceChange, addCreator, setup, channelDeleted, reconcile };
+module.exports = { PANEL_ID, REGIONS, regionChoices, DEFAULT_TEMPLATE, NEEDS, GROUPS, configs, rooms, roomOf, act, answerWaiting, panelView, groupRow, inputModal, onVoiceChange, addCreator, setup, channelDeleted, reconcile };

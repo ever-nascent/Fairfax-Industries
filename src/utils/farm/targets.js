@@ -1,4 +1,4 @@
-// Hero Farming (/base, /jungle, /lane, /siege): what a hero can farm (his list and timings, Oct 1). Wiki numbers are read from assets/farm/npcs.json
+// Hero Farming (/farm base, /farm jungle, /farm lane, /farm siege): what a hero can farm (his list and timings, Oct 1). Wiki numbers are read from assets/farm/npcs.json
 // (`npm run farm-data`); camp makeups, Mid-Boss rewards and the Patron's beam are from the wiki pages (Haunts,
 // Crates, Sinner's Sacrifice, Mid-Boss, Shrine, Patron, Base Guardian), copied here..
 //
@@ -6,7 +6,7 @@
 // the real blocker is dying: an attempt that fails leaves the target at full health, so a build that can't clear it
 // without dying gets nothing. A target is `{ name, cooldown, souls, enemies(), rejuv? }`; `souls` is the wiki's worth.
 //   Tier 1 camp 1 h, Tier 2 camp 3 h, Tier 3 camp 6 h, each lane's Guardian 12 h and Walker 24 h (LANES below), the base siege 1 day.
-//   `/jungle roam` is its own thing (roam.js): every 30 minutes, a haul of Crates, Sinner's Sacrifices and buffs. The Mid-Boss is once every 12 hours.
+//   `/farm jungle roam` is its own thing (roam.js): every 30 minutes, a haul of Crates, Sinner's Sacrifices and buffs. The Mid-Boss is once every 12 hours.
 // The base siege (`siege()`) is one continuous run: Base Guardians, both Shrines, the Patron and the weakened Patron, with
 // the hero's health carried through. One death and it all restarts (nothing is paid, nothing is kept).
 // The Mid-Boss doesn't revive anyone: a hero who dies against it stays dead. Killing it drops a Rejuv (`rejuv: 1`), which
@@ -138,7 +138,7 @@ for (const [key, lane] of Object.entries(LANES)) lane.icon = path.join(ICONS, `l
 const LANED = new Set(['guardian', 'walker']); // the targets that exist once per lane
 const WALKER_STEP = 3000;
 
-// Waves (`/lane wave`): an endless run down one lane, once a day per lane. Wave after wave of lane troopers, each wave a little
+// Waves (`/farm lane wave`): an endless run down one lane, once a day per lane. Wave after wave of lane troopers, each wave a little
 // stronger than the last, until the hero falls; every wave cleared pays (nothing is lost on falling), and health carries from wave to wave.
 // Wiki facts used (Data:NpcData.json): a ranged trooper has 300 health, a medic 350, a melee one 400, each deals 28 a second to a hero and takes
 // 25% more damage from heroes (VSPlayer); a wave is 3 ranged + 1 medic for the first 5 minutes (10 waves at one every 30 s), then 2 ranged +
@@ -177,10 +177,10 @@ const WALKER_DPS = walkerData.BoundAbilities.ESlot_Signature_2.AbilityProperties
 const WALKER_SLAM = { first: 3, every: 6, damage: walkerData.MeleeDamage, maxHealthPct: walkerData.MeleeDamageHealthPct / 100, dps: WALKER_DPS };
 const WALKER_STOMP = { every: walkerData.BoundAbilities.ESlot_Signature_3.AbilityProperties.AbilityCooldown, damage: walkerData.StompDamage, maxHealthPct: walkerData.StompDamageMaxHealthPercent / 100, curse: walkerData.StunDuration, type: 'spirit', what: 'stomp', tags: ['stun'] };
 const TARGETS = {
-  'small-camp': { name: 'Tier 1 Camp (3 small Haunts)', cooldown: 1 * HOUR, souls: 3 * soulsOf('neutral_trooper_weak'), enemies: scaled(HARDNESS['small-camp'], camp(small, small, small)) },
+  'small-camp': { name: 'Tier 1 Camp: 3 Small Haunts', cooldown: 1 * HOUR, souls: 3 * soulsOf('neutral_trooper_weak'), enemies: scaled(HARDNESS['small-camp'], camp(small, small, small)) },
   // the wiki lists 6 medium makeups; this is its changelog example (2 normal, 3 weak)
-  'medium-camp': { name: 'Tier 2 Camp (2 medium + 3 small Haunts)', cooldown: 3 * HOUR, souls: 2 * soulsOf('neutral_trooper_normal') + 3 * soulsOf('neutral_trooper_weak'), enemies: scaled(HARDNESS['medium-camp'], camp(medium, medium, small, small, small)) },
-  'large-camp': { name: 'Tier 3 Camp (3 large Haunts)', cooldown: 6 * HOUR, souls: 3 * soulsOf('neutral_trooper_strong'), enemies: scaled(HARDNESS['large-camp'], camp(large, large, large)) },
+  'medium-camp': { name: 'Tier 2 Camp: 2 Medium + 3 Small Haunts', cooldown: 3 * HOUR, souls: 2 * soulsOf('neutral_trooper_normal') + 3 * soulsOf('neutral_trooper_weak'), enemies: scaled(HARDNESS['medium-camp'], camp(medium, medium, small, small, small)) },
+  'large-camp': { name: 'Tier 3 Camp: 3 Large Haunts', cooldown: 6 * HOUR, souls: 3 * soulsOf('neutral_trooper_strong'), enemies: scaled(HARDNESS['large-camp'], camp(large, large, large)) },
   guardian: { name: 'Guardian', cooldown: 12 * HOUR, souls: objectives.Tier1GoldKill, enemies: scaled(HARDNESS.guardian, boss('npc_boss_tier1', 'Guardian', { dps: npcs.npc_boss_tier1.PlayerDPS, controls: [{ id: 'stun', every: 10, duration: 1, tags: ['stun'], verb: 'stunned' }] })) },
   // base health only; the wiki's 9000 / 12000 are for after other Walkers have fallen
   walker: { name: 'Walker', cooldown: 24 * HOUR, souls: objectives.Tier2GoldKill, enemies: scaled(HARDNESS.walker, boss('npc_boss_tier2', 'Walker', { damageType: 'spirit', blast: WALKER_STOMP, slam: WALKER_SLAM, dps: WALKER_DPS })) },
@@ -200,10 +200,10 @@ const PATRON_BEAM = { dps: 440, dpsMaxHealthPct: 0.05, damageType: 'spirit' }; /
 // The blast (the wiki's Shrine Defense and Pit Explosion: 300 + 20% of max health): true damage, and it curses.
 // The wiki gives no interval and no curse length: every 8 s and 1.5 s cursed are HARDNESS.siege was retuned for them.
 const PATRON_BLAST = { every: 8, damage: 300, maxHealthPct: 0.2, curse: 1.5, tags: ['curse'] };
-// The Patron's troopers ("Patrons summon enemies and can't be hurt until those are dead, in Descend and in /siege"; built Nov 6):
+// The Patron's troopers ("Patrons summon enemies and can't be hurt until those are dead, in Descend and in /farm siege"; built Nov 6):
 // both forms call in a wave of 2 Troopers and a Medic Trooper `first` s in, then every `every` s, at most `cap` standing; while one stands the Patron
 // can't be hurt (engine.js summon / guarded). Each trooper is a share of the Patron's own health and damage, so the siege's hardness and clears and
-// /descend's depth, ascension and the Patron's Favor size them too. The Medic mends the other troopers, never the Patron.
+// /farm descend's depth, ascension and the Patron's Favor size them too. The Medic mends the other troopers, never the Patron.
 // Nov 6, measured with a strong level 35 kit (20 sieges each): 8% health a trooper every 20 s took Haze, Abrams and Seven from 20/20 wins to 0-1/20 (the
 // Patron was behind troopers most of the fight); 4% every 30 s gives Haze 20, Abrams 13, Seven 20. every number here is (placeholder value)
 const MEND_TROOPERS = { name: 'Mend', chance: 0.3, use(fight, medic) { for (const u of medic.summoner?.summons ?? []) if (u.alive) u.health = Math.min(u.stats.maxHealth, u.health + u.stats.maxHealth * 0.06); } };
@@ -239,7 +239,7 @@ const payout = (souls) => Math.round(souls * PAYOUT_SCALE);
 // damage (the hero's, by source), taken (each enemy's, by move), healing (what healed the hero, and when), foes (the enemies of the last 5 stages fought as they started: the breakdown's Enemy Build) }.
 // A unit as it started the fight, for the breakdown's Enemy Build (enemyBuild.js unitLines reads only its name and stats).
 const snapUnit = (u) => ({ name: u.name, stats: { ...u.stats, blast: u.stats.blast && { ...u.stats.blast }, controls: (u.stats.controls ?? []).map((c) => ({ ...c })) } });
-// `allies`: units fighting on the hero's side (/descend's recruited rival); the fight still ends when the hero falls.
+// `allies`: units fighting on the hero's side (/farm descend's recruited rival); the fight still ends when the hero falls.
 // `minions` fight on the hero's side (engine.js); `ffa`: the rivals fight each other too (the Rift); a hero with `fleeAt` (the Rift) can't die: it's out
 // once its health drops to that share of max (`fled`).
 function runStages(hero, stages, { rng, maxSecondsPerStage = 600, watch, allies = [], minions = [], ffa = false } = {}) {

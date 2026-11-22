@@ -138,7 +138,7 @@ test('/souls (Oct 11, replaces /wallet): balance and hero are for everyone and p
   assert.match(field('Recent'), /−800\*\* Hero Farming item shop/);
   assert.ok(!JSON.stringify(e).includes('Soul Urn'), "the server balance's changes are not the hero's");
   const abrams = (await run(id, 'hero', { hero: 'abrams' })).embeds[0].toJSON();
-  assert.deepStrictEqual([abrams.author.name, abrams.fields.find((f) => f.name === 'Permanent Buffs').value, abrams.footer.text], ["Z's Abrams", 'None yet', 'Switch to Abrams on /base to spend these.']);
+  assert.deepStrictEqual([abrams.author.name, abrams.fields.find((f) => f.name === 'Permanent Buffs').value, abrams.footer.text], ["Z's Abrams", 'None yet', 'Switch to Abrams on /farm base to spend these.']);
   assert.match(said(await run(id, 'hero', { hero: 'Paige' })), /haven't unlocked Paige/);
   assert.deepStrictEqual(await run(id, 'autocomplete', { focused: '' }), [{ name: 'Haze (current)', value: 'Haze' }, { name: 'Abrams', value: 'Abrams' }]);
   assert.deepStrictEqual(await run(id, 'autocomplete', { focused: 'ab' }), [{ name: 'Abrams', value: 'Abrams' }]);

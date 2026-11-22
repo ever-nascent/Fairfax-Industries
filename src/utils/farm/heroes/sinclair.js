@@ -110,7 +110,7 @@ class AudienceParticipation extends Ability {
     this.act = [...helpers, copy];
     this.copy = copy;
     this.unit.abilities.push(...this.act);
-    fight.log.push({ t: +fight.time.toFixed(1), who: this.unit.name, what: `${copy.name} (copied from ${hero})` });
+    fight.log.push({ t: +fight.time.toFixed(1), who: this.unit.name, what: `${copy.name}, copied from ${hero}` });
     if (copy.copied || copy.passive) { copy.copied?.(fight); done(); } // an ultimate that is never cast: it is simply in effect
   }
 }

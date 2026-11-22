@@ -6,14 +6,14 @@
 //   growth   how the clear scaling (GROWTH, CLEAR_RESIST) changes win rates at 0 / 5 / 10 clears
 //   rank     how much each shop item helps on its own (what "best kit" means below)
 //   lanes    the three Walkers (6000 / 9000 / 12000 health as the others fall) and the siege they open: what does a full lane run need?
-//   waves    how far typical and best kits of each stage get in a wave run (/lane run), and what it pays
+//   waves    how far typical and best kits of each stage get in a wave run (/farm lane run), and what it pays
 //   legendary  win rates of typical kits at each target's own stage with each legendary added, against none
 //   race     every hero (or --hero=) from level 0 with no items, +1 level then +1 item...: the first step that wins each target, the fight's length, the souls it takes (--kits=6 --seeds=4)
 //   retune   the HARDNESS at which the middle hero of the whole roster wins 55% at each target, and the spread around it (--target=<key> for one)
 //   roster   every hero's win rates at every target, weakest first (--f= for harder enemies)
 //   carry    what carries a hero: its win rates whole and without each ability in turn (--hero=, --f=)
 //   best     can this hero win with the right kit? its best kit of each stage against that stage's target (--hero=, --f=1,1.5)
-//   descend  /descend runs (descent.js): how deep a bot that picks at random gets, against one that picks well (tries each choice on the next room);
+//   descend  /farm descend runs (descent.js): how deep a bot that picks at random gets, against one that picks well (tries each choice on the next room);
 //            median, quarters and what ended the runs (--seeds=20 runs each; --hero=, or --hero=all for the roster, random and good medians only)
 //   check    the gate for a new hero: a typical kit of each target's own stage must win at least 35% (heroes may differ, above 75% is only noted as easy)
 // Options: --hero=Abrams (default Haze; tune and check every hero before it goes in the roster), --kits=24 --seeds=5 (kits x seeds fights per number).
@@ -332,7 +332,7 @@ function best() {
   }
 }
 
-// /descend (descent.js): whole runs from room 1 until the hero falls. The random bot picks any choice (a full build gives up its cheapest item). The good
+// /farm descend (descent.js): whole runs from room 1 until the hero falls. The random bot picks any choice (a full build gives up its cheapest item). The good
 // bot plays like a member who knows the game: it takes the item worth the most to its hero over what it replaces (`worth`), gives up its least useful item
 // when full, skips to heal when low with nothing much on offer, and for a boss's buff or legendary plays each choice on the next room and keeps the best.
 // It flees a rival it loses to in two of three tries (Flee passes the room with nothing).

@@ -425,7 +425,7 @@ async function view(game, guild, now = new Date()) {
     .addFields(fields)
     .setImage('attachment://build.png')
     // the match number only once it's over: looking the match up gives the hero away
-    .setFooter({ text: game.over ? `Match ${build.matchId} (deadlock-api.com)` : 'A real ranked match (deadlock-api.com)' });
+    .setFooter({ text: game.over ? `Match ${build.matchId} from deadlock-api.com` : 'Sourced from deadlock-api.com.' });
   const files = [new AttachmentBuilder(await renderBuild({ items: build.items, shown, guesses: game.guesses, answer: build.hero, over: game.over, souls: late ? build.souls : null }), { name: 'build.png' })];
   if (game.over) {
     embed.setThumbnail('attachment://hero.png');

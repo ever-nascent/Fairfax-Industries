@@ -1,258 +1,708 @@
-// /tournament: everything an organizer does to run a Deadlock tournament (create, close, start, teams, seed, roster-add / roster-remove, schedule,
-// result, end, cleanup), plus `bracket` and `history` for everyone.
-// A slash command. `data` is what Discord shows (name, description, options); `execute` runs when someone uses it; `autocomplete` lists tournaments, teams and matches.
-// Sign-up and teams: utils/server/tournaments.js. Brackets, matches, ending: utils/server/tournamentPlay.js. Who is an organizer: /tournament-config.
-const { SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, MessageFlags } = require('discord.js');
+// /tournament: everything an organizer does to run a Deadlock tournament: create, close, start,
+// teams, channels, repair, seed, roster-add / roster-remove, schedule, result, end, cleanup.
+// Plus `bracket` and `history` for everyone.
+// A slash command. `data` is what Discord shows: its name, description and options.
+// `execute` runs when someone uses it; `autocomplete` lists tournaments, teams and matches.
+// Sign-up and teams: utils/server/tournaments.js.
+// Brackets, matches, ending: utils/server/tournamentPlay.js.
+// Who is an organizer: /tournament-config.
+const {
+  SlashCommandBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType,
+  MessageFlags,
+} = require('discord.js');
 const { privateReply, replyEmbed } = require('../../utils/embeds');
-const { RANKS } = require('../../utils/server/lfg');
-const T = require('../../utils/server/tournaments');
-const P = require('../../utils/server/tournamentPlay');
-const B = require('../../utils/server/bracket');
+const tournaments = require('../../utils/server/tournaments');
+const tournamentPlay = require('../../utils/server/tournamentPlay');
+const brackets = require('../../utils/server/bracket');
 
-const choices = (map) => Object.entries(map).map(([value, name]) => ({ name, value }));
-const rankChoices = RANKS.map((r) => ({ name: r, value: r }));
-const TEXT = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
-const EVERYONE = new Set(['bracket', 'history']); // the subcommands that need no organizer role
-const PAST = new Set(['history', 'cleanup']); // the subcommands about ended tournaments
+const TEXT_CHANNEL_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
+// The subcommands that need no organizer role.
+const PUBLIC_SUBCOMMANDS = new Set(['bracket', 'history']);
+// The subcommands about ended tournaments.
+const ENDED_TOURNAMENT_SUBCOMMANDS = new Set(['history', 'cleanup']);
+const BOT_CANT_PLAY_TEXT = "A Bot can't play.";
 
-const which = (s) => s.addStringOption((o) => o.setName('tournament').setDescription('Which tournament (only needed when more than one is running)').setAutocomplete(true));
-const team = (s, name = 'team', about = 'The team') => s.addStringOption((o) => o.setName(name).setDescription(about).setRequired(true).setAutocomplete(true));
-const match = (s) => s.addStringOption((o) => o.setName('match').setDescription('The match code, like R1-2').setRequired(true).setAutocomplete(true));
-const member = (s) => s.addUserOption((o) => o.setName('member').setDescription('The member').setRequired(true));
-const offset = (s) => s.addNumberOption((o) => o.setName('utc-offset').setDescription("Your time zone as hours from UTC, like -5 or 1 (default: the tournament's)").setMinValue(-12).setMaxValue(14));
-const bestOf = (s, about) => s.addIntegerOption((o) => o.setName('best-of').setDescription(about).addChoices(...P.BEST_OF.map((n) => ({ name: `Best of ${n}`, value: n }))));
+// Option builders for `data`. Each sets up one option on the builder Discord passes in.
+// `teamOption` and `bestOfOption` take the option's wording and give back such a builder.
+const tournamentOption = (option) => option
+  .setName('tournament')
+  .setDescription('Which tournament, if more than one')
+  .setAutocomplete(true);
+const teamOption = (name = 'team', description = 'The team') => (option) => option
+  .setName(name)
+  .setDescription(description)
+  .setRequired(true)
+  .setAutocomplete(true);
+const matchOption = (option) => option
+  .setName('match')
+  .setDescription('The match code, like R1-2')
+  .setRequired(true)
+  .setAutocomplete(true);
+const memberOption = (option) => option
+  .setName('member')
+  .setDescription('The member')
+  .setRequired(true);
+const utcOffsetOption = (option) => option
+  .setName('utc-offset')
+  .setDescription("Your time zone as hours from UTC, like -5 or 1. Default is the tournament's.")
+  .setMinValue(-12)
+  .setMaxValue(14);
+const bestOfOption = (description) => (option) => option
+  .setName('best-of')
+  .setDescription(description)
+  .addChoices(...tournamentPlay.BEST_OF.map((gameCount) => ({
+    name: `Best of ${gameCount}`,
+    value: gameCount,
+  })));
 
 // The tournaments a subcommand can be about.
-const listFor = (guildId, sub) => (PAST.has(sub) ? P.ended(guildId) : T.running(guildId));
+const tournamentsFor = (guildId, subcommand) => (ENDED_TOURNAMENT_SUBCOMMANDS.has(subcommand)
+  ? tournamentPlay.ended(guildId)
+  : tournaments.running(guildId));
+
+// The bracket's own spelling of a match code typed in any case.
+// Undefined when there is no such match or no bracket yet.
+const findMatchId = (tournament, typedMatchId) => tournament.bracket?.order
+  .find((matchId) => matchId.toLowerCase() === typedMatchId.toLowerCase());
+
+// Tells only the organizer why it can't be done, from one of tournamentPlay's reasons.
+const replyWhyNot = (interaction, outcome) => privateReply(
+  interaction,
+  tournamentPlay.WHY_NOT[outcome.reason],
+);
+// Starts a private reply, for the steps that take a while.
+const deferPrivateReply = (interaction) => interaction.deferReply({ flags: MessageFlags.Ephemeral });
+// Fills the deferred private reply with `text` in a green embed.
+const editReplyText = (interaction, text) => interaction.editReply({ embeds: [replyEmbed(text)] });
+// Replies with a whole message payload that only the person who used the command sees.
+const replyPrivately = (interaction, payload) => interaction.reply({
+  ...payload,
+  flags: MessageFlags.Ephemeral,
+});
+
+// Where a tournament's sign-ups and verification reviews go, as a sentence.
+const channelsText = (tournament) => (
+  `Sign-ups and invites are in <#${tournament.signupChannelId}>. Verification reviews go to <#${tournament.reviewChannelId}>.`
+);
+
+// The time an organizer typed in the `time` option, read in the `utc-offset` they gave.
+// Without one it is read in the tournament's time zone, and without that in UTC.
+const readTimeOption = (options, tournament) => tournaments.parseTime(
+  options.getString('time'),
+  options.getNumber('utc-offset') ?? tournament.utcOffset ?? 0,
+);
+
+// The subcommands about one picked tournament, each with the function that runs it.
+// `seed`, `roster-add` and `roster-remove` are not here: `runTeamSubcommand` runs those.
+const SUBCOMMAND_RUNNERS = {
+  announce:       openAnnounceModal,
+  history:        showHistory,
+  bracket:        showBracket,
+  teams:          showTeams,
+  verifications:  showVerifications,
+  verify:         verifyMember,
+  channels:       changeChannels,
+  close:          closeSignups,
+  reopen:         reopenSignups,
+  start:          showStartView,
+  schedule:       scheduleMatch,
+  result:         enterResult,
+  end:            showEndView,
+  cleanup:        confirmCleanup,
+  'team-import':  importTeam,
+  repair:         openRepairWizard,
+};
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('tournament')
-    .setDescription('Run a Deadlock tournament')
-    .addSubcommand((s) =>
-      s
-        .setName('create')
-        .setDescription('Organizers: set a tournament up and post its sign-up embed')
-        .addStringOption((o) => o.setName('name').setDescription("The tournament's name").setRequired(true).setMaxLength(T.MAX_NAME))
-        .addStringOption((o) => o.setName('format').setDescription('Bracket format').setRequired(true).addChoices(...choices(T.FORMATS)))
-        .addStringOption((o) => o.setName('seeding').setDescription('How teams are placed in the bracket').setRequired(true).addChoices(...choices(T.SEEDINGS)))
-        .addIntegerOption((o) => o.setName('team-size').setDescription('Players on a team (Deadlock is 6, Street Brawl is 4)').setRequired(true).setMinValue(1).setMaxValue(12))
-        .addIntegerOption((o) => o.setName('team-cap').setDescription('How many teams fit; more wait on the waiting list').setRequired(true).setMinValue(2).setMaxValue(64))
-        .addStringOption((o) => o.setName('closes').setDescription('When sign-ups close, like 2026-11-20 18:00 (or a Discord timestamp)').setRequired(true))
-        .addChannelOption((o) => o.setName('review-channel').setDescription('Where player verifications are reviewed').setRequired(true).addChannelTypes(...TEXT))
-        .addNumberOption((o) => o.setName('utc-offset').setDescription('Your time zone as hours from UTC, like -5 or 1 (default 0)').setMinValue(-12).setMaxValue(14))
-        .addIntegerOption((o) => o.setName('substitutes').setDescription('Substitutes a team can have (default 0)').setMinValue(0).setMaxValue(6))
-        .addStringOption((o) => o.setName('highest-rank').setDescription('No player above this rank').addChoices(...rankChoices))
-        .addStringOption((o) => o.setName('lowest-rank').setDescription('No player below this rank').addChoices(...rankChoices))
-        .addBooleanOption((o) => o.setName('team-channels').setDescription('Make each team a text channel and a voice channel (default no)'))
-        .addChannelOption((o) => o.setName('signup-channel').setDescription('Where the sign-up embed is posted (default: this channel)').addChannelTypes(...TEXT))
-        .addChannelOption((o) => o.setName('match-channel').setDescription('Where match messages go when teams have no channel (default: the sign-up channel)').addChannelTypes(...TEXT))
-        .addIntegerOption((o) => o.setName('ping-minutes').setDescription(`Minutes before a match both teams are pinged (default ${T.DEFAULT_PING_MINUTES})`).setMinValue(1).setMaxValue(1440)),
-    )
-    .addSubcommand((s) => which(s.setName('close').setDescription('Organizers: close sign-ups now and lock the rosters')))
-    .addSubcommand((s) => which(bestOf(s.setName('start').setDescription('Organizers: make the bracket from the ready teams'), 'How long a match is (default Best of 1)')))
-    .addSubcommand((s) => which(s.setName('teams').setDescription('Organizers: every team, who is ready and who is not')))
-    .addSubcommand((s) => which(team(s.setName('seed').setDescription('Organizers: give a team its seed (for Staff Set It seeding)'))
-      .addIntegerOption((o) => o.setName('seed').setDescription('1 is the top seed').setRequired(true).setMinValue(1).setMaxValue(64))))
-    .addSubcommand((s) => which(member(team(s.setName('roster-add').setDescription('Organizers: put a member on a team, also after rosters lock')))
-      .addBooleanOption((o) => o.setName('substitute').setDescription('As a Substitute (default: a Player)'))))
-    .addSubcommand((s) => which(member(team(s.setName('roster-remove').setDescription('Organizers: take a member off a team, also after rosters lock')))))
-    .addSubcommand((s) => which(bestOf(offset(match(s.setName('schedule').setDescription("Organizers: set a match's time"))
-      .addStringOption((o) => o.setName('time').setDescription('Like 2026-11-22 19:00 (or a Discord timestamp)').setRequired(true))), 'How long this match is (default: the tournament\'s)')))
-    .addSubcommand((s) => which(team(match(s.setName('result').setDescription('Organizers: enter or correct a result (forfeits and disputes too)')), 'winner', 'The team that won')
-      .addStringOption((o) => o.setName('score').setDescription('Wins first, like 2-1 (leave empty for a forfeit)'))))
-    .addSubcommand((s) => s.setName('simulate').setDescription('Organizers: try a practice tournament with fake teams. Nothing real is touched'))
-    .addSubcommand((s) => which(s.setName('bracket').setDescription('The bracket: every match, its time and its result')))
-    .addSubcommand((s) => which(s.setName('end').setDescription('Organizers: end the tournament and save its final places')
-      .addRoleOption((o) => o.setName('winner-role').setDescription("A role for the winning team's players"))))
-    .addSubcommand((s) => which(s.setName('history').setDescription('Past tournaments and their final places')))
-    .addSubcommand((s) => which(s.setName('cleanup').setDescription('Organizers: delete every team channel and role of an ended tournament')
-      .addChannelOption((o) => o.setName('export-channel').setDescription('Post every team chat here as a text file first').addChannelTypes(...TEXT)))),
+    .setDescription('Run a Deadlock tournament.')
+    .addSubcommand((subcommand) => subcommand
+      .setName('create')
+      .setDescription('Organizers: set a tournament up, preview it, then post it.'))
+    .addSubcommand((subcommand) => subcommand
+      .setName('close')
+      .setDescription('Organizers: close sign-ups now and lock the rosters.')
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('reopen')
+      .setDescription('Organizers: open closed sign-ups again, until a new closing time.')
+      .addStringOption((option) => option
+        .setName('time')
+        .setDescription('When sign-ups close again, like 2026-11-22 19:00, or a Discord timestamp')
+        .setRequired(true))
+      .addNumberOption(utcOffsetOption)
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('start')
+      .setDescription('Organizers: make the bracket from the ready teams.')
+      .addIntegerOption(bestOfOption('How long a match is. Default Best of 1.'))
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('teams')
+      .setDescription('Organizers: every team, who is ready and who is not.')
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('verifications')
+      .setDescription('Organizers: players waiting for review, under investigation, or not verified yet.')
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('verify')
+      .setDescription('Organizers: verify a player yourself, without a Steam link.')
+      .addUserOption(memberOption)
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('channels')
+      .setDescription('Organizers: move sign-ups and invites, or verification reviews, to another channel.')
+      .addChannelOption((option) => option
+        .setName('sign-up-channel')
+        .setDescription('New home for the sign-up embed, invites and announcements')
+        .addChannelTypes(...TEXT_CHANNEL_TYPES))
+      .addChannelOption((option) => option
+        .setName('review-channel')
+        .setDescription('New home for verification reviews and organizer messages')
+        .addChannelTypes(...TEXT_CHANNEL_TYPES))
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('team-import')
+      .setDescription('Organizers: sign up a team from its role.')
+      .addRoleOption((option) => option
+        .setName('role')
+        .setDescription('Team role')
+        .setRequired(true))
+      .addUserOption((option) => option
+        .setName('captain')
+        .setDescription('Captain')
+        .setRequired(true))
+      .addChannelOption((option) => option
+        .setName('text-channel')
+        .setDescription('Its text channel')
+        .addChannelTypes(...TEXT_CHANNEL_TYPES))
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('repair')
+      .setDescription('Organizers: a wizard that finds and fixes broken team roles, channels and access.')
+      .addStringOption((option) => option
+        .setName('team')
+        .setDescription('Only this team. Leave empty for every team.')
+        .setAutocomplete(true))
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('seed')
+      .setDescription('Organizers: give a team its seed for Staff Set It seeding.')
+      .addStringOption(teamOption())
+      .addIntegerOption((option) => option
+        .setName('seed')
+        .setDescription('1 is the top seed')
+        .setRequired(true)
+        .setMinValue(1)
+        .setMaxValue(64))
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('roster-add')
+      .setDescription('Organizers: put a member on a team, also after rosters lock.')
+      .addStringOption(teamOption())
+      .addUserOption(memberOption)
+      .addBooleanOption((option) => option
+        .setName('substitute')
+        .setDescription('As a Substitute. Default is a Player.'))
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('roster-remove')
+      .setDescription('Organizers: take a member off a team, also after rosters lock.')
+      .addStringOption(teamOption())
+      .addUserOption(memberOption)
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('schedule')
+      .setDescription("Organizers: set a match's time.")
+      .addStringOption(matchOption)
+      .addStringOption((option) => option
+        .setName('time')
+        .setDescription('Like 2026-11-22 19:00, or a Discord timestamp')
+        .setRequired(true))
+      .addNumberOption(utcOffsetOption)
+      .addIntegerOption(bestOfOption('How long this match is. Default is the tournament\'s.'))
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('result')
+      .setDescription('Organizers: enter or correct a result, forfeits and disputes too.')
+      .addStringOption(matchOption)
+      .addStringOption(teamOption('winner', 'The team that won'))
+      .addStringOption((option) => option
+        .setName('score')
+        .setDescription('Wins first, like 2-1. Leave empty for a forfeit.'))
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('announce')
+      .setDescription('Organizers: post a message in every team channel and ping every player.')
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('simulate')
+      .setDescription('Organizers: a practice tournament with fake teams.'))
+    .addSubcommand((subcommand) => subcommand
+      .setName('bracket')
+      .setDescription('The bracket: every match, its time and its result.')
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('end')
+      .setDescription('Organizers: end the tournament and save its final places.')
+      .addRoleOption((option) => option
+        .setName('winner-role')
+        .setDescription("A role for the winning team's players"))
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('history')
+      .setDescription('Past tournaments and their final places.')
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('cleanup')
+      .setDescription('Organizers: delete every team channel and role of an ended tournament.')
+      .addChannelOption((option) => option
+        .setName('export-channel')
+        .setDescription('Post every team chat here as a text file first')
+        .addChannelTypes(...TEXT_CHANNEL_TYPES))
+      .addStringOption(tournamentOption)),
 
+  // Lists tournaments, teams or matches as they type, for whichever option has focus.
   async autocomplete(interaction) {
-    const sub = interaction.options.getSubcommand();
+    const subcommand = interaction.options.getSubcommand();
     const focused = interaction.options.getFocused(true);
     const typed = focused.value.toLowerCase();
-    const list = await listFor(interaction.guildId, sub);
-    const respond = (options) => interaction.respond(options.filter((o) => o.name.toLowerCase().includes(typed)).slice(0, 25));
-    if (focused.name === 'tournament') return respond(list.filter((t) => sub !== 'cleanup' || !t.cleanedAt).map((t) => ({ name: t.name, value: t.id })));
-    const { t } = P.pick(list, interaction.options.getString('tournament'));
-    if (!t) return interaction.respond([]);
-    if (focused.name === 'team' || focused.name === 'winner') {
-      const only = focused.name === 'winner' ? matchSides(t, interaction.options.getString('match')) : null;
-      return respond(Object.values(t.teams).filter((x) => !only || only.includes(x.id)).map((x) => ({ name: x.name, value: x.id })));
+    const tournamentList = await tournamentsFor(interaction.guildId, subcommand);
+    const respondWithTyped = (choices) => interaction.respond(choices
+      .filter((choice) => choice.name.toLowerCase().includes(typed))
+      .slice(0, 25));
+    if (focused.name === 'tournament') {
+      return respondWithTyped(tournamentList
+        .filter((listedTournament) => subcommand !== 'cleanup' || !listedTournament.cleanedAt)
+        .map((listedTournament) => ({ name: listedTournament.name, value: listedTournament.id })));
     }
-    if (!t.bracket) return interaction.respond([]);
-    const now = B.resolve(t.bracket);
-    const open = t.bracket.order.filter((id) => (sub === 'result' ? ['ready', 'done'] : ['ready', 'waiting']).includes(now[id].state));
-    const side = (x) => (x === undefined ? 'To Be Decided' : P.teamName(t, x));
-    return respond(open.map((id) => ({ name: `${id}: ${side(now[id].a)} vs ${side(now[id].b)}`.slice(0, 100), value: id })));
+    const { t: tournament } = tournamentPlay.pick(
+      tournamentList,
+      interaction.options.getString('tournament'),
+    );
+    if (!tournament) return interaction.respond([]);
+    if (focused.name === 'team' || focused.name === 'winner') {
+      const allowedTeamIds = focused.name === 'winner'
+        ? matchSides(tournament, interaction.options.getString('match'))
+        : null;
+      return respondWithTyped(Object.values(tournament.teams)
+        .filter((team) => !allowedTeamIds || allowedTeamIds.includes(team.id))
+        .map((team) => ({ name: team.name, value: team.id })));
+    }
+    if (!tournament.bracket) return interaction.respond([]);
+    return respondWithTyped(matchChoices(tournament, subcommand));
   },
 
+  // Runs the subcommand that was used.
+  // Every subcommand but `bracket` and `history` is for organizers only.
   async execute(interaction) {
-    const sub = interaction.options.getSubcommand();
-    if (!EVERYONE.has(sub) && !(await T.isOrganizer(interaction))) return privateReply(interaction, 'Only tournament organizers can use this.');
-    if (sub === 'create') return create(interaction);
-    if (sub === 'simulate') return require('../../utils/server/tournamentSim').simulate(interaction);
+    const subcommand = interaction.options.getSubcommand();
+    if (!PUBLIC_SUBCOMMANDS.has(subcommand) && !(await tournaments.isOrganizer(interaction))) {
+      return privateReply(interaction, 'Only tournament organizers can use this.');
+    }
+    if (subcommand === 'create') {
+      return require('../../utils/server/tournamentCreate').createWizard(interaction);
+    }
+    if (subcommand === 'simulate') {
+      return require('../../utils/server/tournamentSim').simulate(interaction);
+    }
 
-    const o = interaction.options;
-    const { guild } = interaction;
-    const list = await listFor(interaction.guildId, sub);
-    if (sub === 'history' && !o.getString('tournament')) return interaction.reply({ embeds: [P.historyView(list)] });
-    const found = P.pick(list, o.getString('tournament'));
+    const tournamentList = await tournamentsFor(interaction.guildId, subcommand);
+    if (subcommand === 'history' && !interaction.options.getString('tournament')) {
+      return interaction.reply({ embeds: [tournamentPlay.historyView(tournamentList)] });
+    }
+    const found = tournamentPlay.pick(tournamentList, interaction.options.getString('tournament'));
     if (found.error) return privateReply(interaction, found.error);
-    const { t } = found;
-    const refuse = (result) => privateReply(interaction, P.WHY_NOT[result.reason]);
-    const say = (text) => interaction.editReply({ embeds: [replyEmbed(text)] });
-    const later = () => interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const { t: tournament } = found;
 
-    if (sub === 'history') return interaction.reply({ embeds: [P.historyView(list, t)] });
-    if (sub === 'bracket') return interaction.reply({ embeds: [P.bracketView(t)] });
-    if (sub === 'teams') return interaction.reply({ embeds: [P.teamsView(t)], flags: MessageFlags.Ephemeral });
-
-    if (sub === 'close') {
-      const result = await P.closeNow(t.id);
-      if (!result.ok) return refuse(result);
-      await later();
-      await P.sweep(guild, t.id); // updates the embed and posts the teams list for the organizers
-      return say(`Sign-ups for **${t.name}** are closed and rosters are locked. The teams list is in <#${t.reviewChannelId}>. Make the bracket with \`/tournament start\`.`);
-    }
-
-    if (sub === 'start') {
-      const result = await P.start(t.id, { bestOf: o.getInteger('best-of') ?? 1 });
-      if (!result.ok) return refuse(result);
-      await later();
-      const now = result.t;
-      const playing = new Set(P.readyIds(now.bracket).flatMap((id) => { const m = B.resolve(now.bracket)[id]; return [m.a, m.b]; }));
-      await P.announceReady(guild, now, P.readyIds(now.bracket));
-      for (const id of now.bracket.seeds) if (!playing.has(id)) await P.tellMatch(guild, now, now.teams[id], `The bracket for **${now.name}** is made. **${now.teams[id].name}** has a bye in the first round.`);
-      for (const left of result.left) await P.tellMatch(guild, now, left, `The bracket for **${now.name}** is made and **${left.name}** is not in it. The team was not ready, or the tournament was full.`);
-      await P.tellPublic(guild, now, `The bracket for **${now.name}** is made with **${now.bracket.seeds.length}** teams. \`/tournament bracket\` shows it.`);
-      const out = result.left.length ? `\n\nLeft out: ${result.left.map((x) => `**${x.name}**`).join(', ')}.` : '';
-      return say(`The bracket is made with **${now.bracket.seeds.length}** teams, ${P.bestOfText(now.bestOf)}. Every team was told its first match. Set the times with \`/tournament schedule\`.${out}`);
-    }
-
-    if (sub === 'schedule') {
-      const time = T.parseTime(o.getString('time'), o.getNumber('utc-offset') ?? t.utcOffset ?? 0);
-      const key = t.bracket?.order.find((id) => id.toLowerCase() === o.getString('match').toLowerCase());
-      if (t.bracket && !key) return refuse({ reason: 'noMatch' });
-      const result = await P.schedule(t.id, key, time, o.getInteger('best-of'));
-      if (!result.ok) return refuse(result);
-      await later();
-      if (result.state === 'ready') await P.announceReady(guild, result.t, [key]);
-      const told = result.state === 'ready' ? 'Both teams were told.' : 'Its teams are told once they are known.';
-      return say(`**${P.matchTitle(result.t, key)}** is set for ${P.stamp(time)}. ${told}`);
-    }
-
-    if (sub === 'result') {
-      const winner = P.findTeam(t, o.getString('winner'));
-      if (!winner) return refuse({ reason: 'noTeam' });
-      const result = await P.organizerResult(t.id, o.getString('match'), winner.id, o.getString('score'));
-      if (!result.ok) return refuse(result);
-      await later();
-      await P.afterResult(guild, result.t, result.matchId, result);
-      return say(`**${P.matchTitle(result.t, result.matchId)}:** **${winner.name}** won. Both teams were told.`);
-    }
-
-    if (sub === 'end') {
-      await later();
-      const role = o.getRole('winner-role');
-      const result = await P.end(guild, t.id, role?.id ?? null);
-      if (!result.ok) return say(P.WHY_NOT[result.reason]);
-      const won = result.champion ? `**${result.champion.name}** won.` : 'It ended with no winner.';
-      const roleLine = role && result.champion ? ` ${role} was given to **${result.given}** of its players.` : '';
-      if (result.champion) await P.tellPublic(guild, result.t, `**${t.name}** is over. **${result.champion.name}** won.`);
-      return say(`**${t.name}** is over. ${won}${roleLine}\n\n\`/tournament history\` shows the final places. \`/tournament cleanup\` deletes the team channels and roles.`);
-    }
-
-    if (sub === 'cleanup') {
-      if (t.cleanedAt) return refuse({ reason: 'cleaned' });
-      const channel = o.getChannel('export-channel');
-      const count = Object.keys(t.teams).length;
-      const button = new ButtonBuilder().setCustomId(`${P.CLEANUP_ID}:${t.id}:${interaction.user.id}:${channel?.id ?? 0}`).setLabel('Delete Everything').setStyle(ButtonStyle.Danger);
-      const saved = channel ? `Every team chat is posted in ${channel} as a text file first.` : 'The team chats are **not** saved. Give `export-channel` to save them.';
-      return interaction.reply({ embeds: [replyEmbed(`This deletes the role and channels of all **${count}** teams of **${t.name}**. It can't be undone.\n\n${saved}`)], components: [new ActionRowBuilder().addComponents(button)], flags: MessageFlags.Ephemeral });
-    }
-
-    // seed, roster-add, roster-remove: about one team
-    const picked = P.findTeam(t, o.getString('team'));
-    if (!picked) return refuse({ reason: 'noTeam' });
-    if (sub === 'seed') {
-      const result = await P.setSeed(t.id, picked.id, o.getInteger('seed'));
-      if (!result.ok) return refuse(result);
-      const note = t.seeding === 'staff' ? '' : `\n\nThis tournament seeds **${T.SEEDINGS[t.seeding]}**, so the seed is not used.`;
-      return privateReply(interaction, `**${picked.name}** is seed **${result.team.seed}**.${note}`);
-    }
-    const user = o.getUser('member');
-    if (sub === 'roster-add') {
-      if (user.bot) return privateReply(interaction, "A bot can't play.");
-      const asSub = o.getBoolean('substitute') ?? false;
-      const result = await P.organizerAdd(t.id, picked.id, user.id, asSub);
-      if (!result.ok) return refuse(result);
-      await P.tellCaptain(guild, picked, `An organizer put ${user} on the team as a ${asSub ? 'Substitute' : 'Player'}. They have to verify with \`/team verify\`.`);
-      return privateReply(interaction, `${user} is on **${picked.name}** as a ${asSub ? 'Substitute' : 'Player'}. They still have to verify with \`/team verify\`.`);
-    }
-    const result = await P.organizerRemove(t.id, picked.id, user.id);
-    if (!result.ok) return refuse(result);
-    await later();
-    await P.afterDrop(guild, result, user.id, `An organizer took ${user} off the team.`);
-    return say(`${user} is off **${picked.name}**.${result.disbanded ? ' Nobody was left on it, so the team is removed.' : ''}`);
+    const runSubcommand = Object.hasOwn(SUBCOMMAND_RUNNERS, subcommand)
+      ? SUBCOMMAND_RUNNERS[subcommand]
+      : null;
+    if (runSubcommand) return runSubcommand(interaction, tournament, tournamentList);
+    return runTeamSubcommand(interaction, subcommand, tournament);
   },
 };
 
-// The two teams of a match (for the `winner` autocomplete), or null when the match is not known.
-function matchSides(t, matchId) {
-  const key = t.bracket?.order.find((id) => id.toLowerCase() === (matchId ?? '').toLowerCase());
-  if (!key) return null;
-  const now = B.resolve(t.bracket)[key];
-  return [now.a, now.b];
+// The matches to offer: ready or done ones for `result`, ready or waiting ones for `schedule`.
+function matchChoices(tournament, subcommand) {
+  const resolvedMatches = brackets.resolve(tournament.bracket);
+  const offeredStates = subcommand === 'result' ? ['ready', 'done'] : ['ready', 'waiting'];
+  const sideName = (teamId) => (teamId === undefined
+    ? 'To Be Decided'
+    : tournamentPlay.teamName(tournament, teamId));
+  return tournament.bracket.order
+    .filter((matchId) => offeredStates.includes(resolvedMatches[matchId].state))
+    .map((matchId) => {
+      const { a: firstSide, b: secondSide } = resolvedMatches[matchId];
+      return {
+        name: `${matchId}: ${sideName(firstSide)} vs ${sideName(secondSide)}`.slice(0, 100),
+        value: matchId,
+      };
+    });
 }
 
-async function create(interaction) {
-  const o = interaction.options;
-  const channel = o.getChannel('signup-channel') ?? interaction.channel;
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  const utcOffset = o.getNumber('utc-offset') ?? 0;
+// /tournament history with a tournament picked: its final places, for everyone to see.
+function showHistory(interaction, tournament, tournamentList) {
+  return interaction.reply({ embeds: [tournamentPlay.historyView(tournamentList, tournament)] });
+}
 
-  const made = await T.createTournament(interaction.guildId, {
-    name: o.getString('name'),
-    format: o.getString('format'),
-    seeding: o.getString('seeding'),
-    teamSize: o.getInteger('team-size'),
-    substitutes: o.getInteger('substitutes'),
-    teamCap: o.getInteger('team-cap'),
-    closesAt: T.parseTime(o.getString('closes'), utcOffset),
-    utcOffset,
-    minRank: o.getString('lowest-rank'),
-    maxRank: o.getString('highest-rank'),
-    teamChannels: o.getBoolean('team-channels'),
-    reviewChannelId: o.getChannel('review-channel').id,
-    signupChannelId: channel.id,
-    matchChannelId: o.getChannel('match-channel')?.id,
-    pingMinutes: o.getInteger('ping-minutes'),
-    createdBy: interaction.user.id,
-  });
-  if (!made.ok) return interaction.editReply({ embeds: [replyEmbed(T.WHY_NOT[made.reason])] });
+// /tournament bracket: every match, its time and its result, for everyone to see.
+function showBracket(interaction, tournament) {
+  return interaction.reply(tournamentPlay.bracketMessage(tournament));
+}
 
-  // No post, no tournament.
-  const t = made.tournament;
-  const message = await channel.send(T.signupView(t)).catch((error) => console.error('[tournament] Sign-up post failed:', error.message));
-  if (!message) {
-    await T.deleteTournament(t.id);
-    return interaction.editReply({ embeds: [replyEmbed(`I could not post in ${channel}. Check that I can send messages there, then run it again.`)] });
-  }
-  await T.updateTournament(t.id, (saved) => { saved.messageId = message.id; });
+// /tournament teams: every team, who is ready and who is not. Only the organizer sees it.
+function showTeams(interaction, tournament) {
+  return replyPrivately(interaction, tournamentPlay.teamsPanel(interaction.guild, tournament));
+}
 
-  const summary = replyEmbed(`**${t.name}** is set up. Its sign-up embed is in ${channel}.`).addFields(
-    { name: 'Format', value: T.FORMATS[t.format], inline: true },
-    { name: 'Seeding', value: T.SEEDINGS[t.seeding], inline: true },
-    { name: 'Team Size', value: T.teamSizeText(t), inline: true },
-    { name: 'Team Cap', value: `**${t.teamCap}**`, inline: true },
-    { name: 'Rank Limit', value: T.rankLimitText(t), inline: true },
-    { name: 'Team Channels', value: t.teamChannels ? 'On' : 'Off', inline: true },
-    { name: 'Sign-Ups Close', value: `<t:${Math.floor(t.closesAt / 1000)}:F>`, inline: true },
-    { name: 'Reviews', value: `<#${t.reviewChannelId}>`, inline: true },
-    { name: 'Match Ping', value: `**${t.pingMinutes}** minutes before`, inline: true },
+// /tournament verifications: the players waiting for review, under investigation,
+// or not verified yet.
+// Only the organizer sees it.
+function showVerifications(interaction, tournament) {
+  return replyPrivately(
+    interaction,
+    tournamentPlay.verificationQueue(interaction.guild, tournament),
   );
-  return interaction.editReply({ embeds: [summary] });
 }
+
+// The two teams of a match, for the `winner` autocomplete. Null when the match is not known.
+function matchSides(tournament, typedMatchId) {
+  const matchId = findMatchId(tournament, typedMatchId ?? '');
+  if (!matchId) return null;
+  const resolvedMatch = brackets.resolve(tournament.bracket)[matchId];
+  return [resolvedMatch.a, resolvedMatch.b];
+}
+
+// /tournament announce: the pop-up to write the message in.
+// The pop-up and Send: components/tournament.js.
+function openAnnounceModal(interaction, tournament) {
+  if (!Object.keys(tournament.teams).length) {
+    return privateReply(interaction, 'There are no teams to announce to yet.');
+  }
+  return interaction.showModal(tournamentPlay.announceModal(tournament));
+}
+
+// /tournament verify: approves a player the way the Approve button does,
+// but with no Steam link needed.
+// Gives them the team role and the Verified Role, logs it, and tells the Captain.
+async function verifyMember(interaction, tournament) {
+  const user = interaction.options.getUser('member');
+  if (user.bot) return privateReply(interaction, BOT_CANT_PLAY_TEXT);
+  const verifying = await tournamentPlay.verifyManually(tournament.id, user.id, interaction.user.id);
+  if (!verifying.ok) return replyWhyNot(interaction, verifying);
+  await deferPrivateReply(interaction);
+  const { guild } = interaction;
+  const { t: savedTournament, team, member, decision } = verifying;
+  if (member.verification) {
+    await tournamentPlay.editReviewPost(guild, savedTournament, team, user.id, member);
+  }
+  await tournamentPlay.auditDecision(guild, savedTournament, team, user.id, decision);
+  await tournaments.giveRole(guild, team, user.id);
+  await tournamentPlay.giveVerifiedRole(guild, user.id);
+  const readyLine = tournamentPlay.teamReady(savedTournament, team)
+    ? ` Every player is verified. **${team.name}** is ready.`
+    : '';
+  await tournamentPlay.tellCaptain(
+    guild,
+    savedTournament,
+    team,
+    `An organizer verified ${user}.${readyLine}`,
+  );
+  return editReplyText(interaction, `${user} is verified on **${team.name}**.${readyLine}`);
+}
+
+// /tournament channels: says where sign-ups and reviews go, or moves either one to a new channel.
+async function changeChannels(interaction, tournament) {
+  const signupChannel = interaction.options.getChannel('sign-up-channel');
+  const reviewChannel = interaction.options.getChannel('review-channel');
+  if (!signupChannel && !reviewChannel) {
+    return privateReply(
+      interaction,
+      `${channelsText(tournament)}\n\nGive \`sign-up-channel\` or \`review-channel\` to move one.`,
+    );
+  }
+  await deferPrivateReply(interaction);
+  const channelMove = await tournaments.moveChannels(interaction.guild, tournament.id, {
+    signupChannelId: signupChannel?.id,
+    reviewChannelId: reviewChannel?.id,
+  });
+  if (!channelMove.ok) return editReplyText(interaction, tournamentPlay.WHY_NOT[channelMove.reason]);
+  const keptReviewsText = reviewChannel && reviewChannel.id !== tournament.reviewChannelId
+    ? `\n\nReviews already in <#${tournament.reviewChannelId}> stay there, and their buttons still work.`
+    : '';
+  return editReplyText(
+    interaction,
+    `**${tournament.name}** is updated. ${channelsText(channelMove.t)}${keptReviewsText}`,
+  );
+}
+
+// /tournament close: closes sign-ups now and locks the rosters.
+async function closeSignups(interaction, tournament) {
+  const closing = await tournamentPlay.closeNow(tournament.id);
+  if (!closing.ok) return replyWhyNot(interaction, closing);
+  await deferPrivateReply(interaction);
+  // Updates the embed and posts the teams list for the organizers.
+  await tournamentPlay.sweep(interaction.guild, tournament.id);
+  return editReplyText(
+    interaction,
+    `Sign-ups for **${tournament.name}** are closed and rosters are locked. The teams list is in <#${tournament.reviewChannelId}>. Make the bracket with \`/tournament start\`.`,
+  );
+}
+
+// /tournament reopen: opens closed sign-ups again until the given time and unlocks the rosters.
+async function reopenSignups(interaction, tournament) {
+  const closesAt = readTimeOption(interaction.options, tournament);
+  const reopening = await tournamentPlay.reopenSignups(tournament.id, closesAt);
+  if (!reopening.ok) return replyWhyNot(interaction, reopening);
+  await deferPrivateReply(interaction);
+  await tournaments.refreshSignup(interaction.guild, tournament.id);
+  for (const teamId of Object.keys(reopening.t.teams)) {
+    await tournaments.refreshPanel(interaction.guild, tournament.id, teamId);
+  }
+  return editReplyText(
+    interaction,
+    `Sign-ups for **${tournament.name}** are open again until ${tournamentPlay.stamp(closesAt)}.`,
+  );
+}
+
+// /tournament start: the private check before the bracket is made.
+// Start Tournament: components/tournament.js.
+function showStartView(interaction, tournament) {
+  const bestOf = interaction.options.getInteger('best-of') ?? 1;
+  const view = tournamentPlay.startView(tournament, interaction.user.id, bestOf);
+  if (!view.embeds) return replyWhyNot(interaction, view);
+  return replyPrivately(interaction, view);
+}
+
+// /tournament schedule: sets a match's time and tells its teams once both are known.
+async function scheduleMatch(interaction, tournament) {
+  const { options } = interaction;
+  const time = readTimeOption(options, tournament);
+  const matchId = findMatchId(tournament, options.getString('match'));
+  if (tournament.bracket && !matchId) return replyWhyNot(interaction, { reason: 'noMatch' });
+  const scheduling = await tournamentPlay.schedule(
+    tournament.id,
+    matchId,
+    time,
+    options.getInteger('best-of'),
+  );
+  if (!scheduling.ok) return replyWhyNot(interaction, scheduling);
+  await deferPrivateReply(interaction);
+  const isReady = scheduling.state === 'ready';
+  if (isReady) await tournamentPlay.announceReady(interaction.guild, scheduling.t, [matchId]);
+  const toldText = isReady ? 'Both teams were told.' : 'Its teams are told once they are known.';
+  const matchTitle = tournamentPlay.matchTitle(scheduling.t, matchId);
+  return editReplyText(
+    interaction,
+    `**${matchTitle}** is set for ${tournamentPlay.stamp(time)}. ${toldText}`,
+  );
+}
+
+// /tournament result: enters or corrects a match result,
+// then moves the bracket on and tells both teams.
+async function enterResult(interaction, tournament) {
+  const { options } = interaction;
+  const winner = tournamentPlay.findTeam(tournament, options.getString('winner'));
+  if (!winner) return replyWhyNot(interaction, { reason: 'noTeam' });
+  const entry = await tournamentPlay.organizerResult(
+    tournament.id,
+    options.getString('match'),
+    winner.id,
+    options.getString('score'),
+  );
+  if (!entry.ok) return replyWhyNot(interaction, entry);
+  await deferPrivateReply(interaction);
+  await tournamentPlay.afterResult(interaction.guild, entry.t, entry.matchId, entry);
+  const matchTitle = tournamentPlay.matchTitle(entry.t, entry.matchId);
+  return editReplyText(
+    interaction,
+    `**${matchTitle}:** **${winner.name}** won. Both teams were told.`,
+  );
+}
+
+// /tournament end: the private check before the tournament ends.
+// End Tournament: components/tournament.js.
+function showEndView(interaction, tournament) {
+  const winnerRoleId = interaction.options.getRole('winner-role')?.id ?? null;
+  return replyPrivately(
+    interaction,
+    tournamentPlay.endView(tournament, interaction.user.id, winnerRoleId),
+  );
+}
+
+// /tournament cleanup: asks the organizer to confirm deleting every team role and channel.
+// Nothing is deleted yet.
+function confirmCleanup(interaction, tournament) {
+  if (tournament.cleanedAt) return replyWhyNot(interaction, { reason: 'cleaned' });
+  const exportChannel = interaction.options.getChannel('export-channel');
+  const teamCount = Object.keys(tournament.teams).length;
+  const button = new ButtonBuilder()
+    .setCustomId(`${tournamentPlay.CLEANUP_ID}:${tournament.id}:${interaction.user.id}:${exportChannel?.id ?? 0}`)
+    .setLabel('Delete Everything')
+    .setStyle(ButtonStyle.Danger);
+  const savedText = exportChannel
+    ? `Every team chat is posted in ${exportChannel} as a text file first.`
+    : 'The team chats are **not** saved. Give `export-channel` to save them.';
+  return interaction.reply({
+    embeds: [
+      replyEmbed(`This deletes the role and channels of all **${teamCount}** teams of **${tournament.name}**. It can't be undone.\n\n${savedText}`),
+    ],
+    components: [new ActionRowBuilder().addComponents(button)],
+    flags: MessageFlags.Ephemeral,
+  });
+}
+
+// /tournament team-import: signs up a team from its role,
+// with every member of the role who is not a Bot.
+// The organizer is told who was skipped and who still has to verify.
+async function importTeam(interaction, tournament) {
+  const { guild, options } = interaction;
+  const role = options.getRole('role');
+  const captain = options.getUser('captain');
+  if (role.id === guild.id || role.managed) {
+    return privateReply(interaction, 'Pick a team role. @everyone and Bot roles can\'t be a team.');
+  }
+  if (captain.bot) return privateReply(interaction, BOT_CANT_PLAY_TEXT);
+  await deferPrivateReply(interaction);
+  await guild.members.fetch();
+  const signup = await tournaments.importTeam(tournament.id, {
+    name: role.name,
+    captainId: captain.id,
+    roleId: role.id,
+    textId: options.getChannel('text-channel')?.id ?? null,
+    voiceId: null, // only used to delete a team's channels, and an imported team's are kept
+    memberIds: role.members
+      .filter((roleMember) => !roleMember.user.bot)
+      .map((roleMember) => roleMember.id),
+  });
+  if (!signup.ok) return editReplyText(interaction, tournamentPlay.WHY_NOT[signup.reason]);
+  const { team, skipped: skippedIds } = signup;
+  await guild.members
+    .addRole({ user: captain.id, role: role.id, reason: 'Team Captain' })
+    .catch(() => null);
+  await tournaments.refreshSignup(guild, tournament.id);
+  await tournaments.note(
+    guild,
+    tournament.id,
+    team.id,
+    `An organizer signed up **${team.name}**. <@${captain.id}> is the Captain.`,
+  );
+  const skippedMentions = skippedIds.map((memberId) => `<@${memberId}>`).join(', ');
+  const skippedText = skippedIds.length
+    ? `\n\nNot added, already on a team or no spot left: ${skippedMentions}.`
+    : '';
+  const memberIds = Object.keys(team.members);
+  const savedTournament = await tournaments.getTournament(tournament.id);
+  const verifiedCount = (await tournamentPlay.autoVerify(guild, savedTournament, memberIds)).length;
+  const verifyText = verifyStatusText(verifiedCount, memberIds.length);
+  return editReplyText(
+    interaction,
+    `**${team.name}** is signed up with **${memberIds.length}** members. ${verifyText}${skippedText}`,
+  );
+}
+
+// Who on a newly imported team still has to verify, as a sentence.
+function verifyStatusText(verifiedCount, memberCount) {
+  const unverifiedCount = memberCount - verifiedCount;
+  if (!unverifiedCount) return 'Everyone is already verified.';
+  if (verifiedCount) {
+    return (
+      `**${verifiedCount}** are already verified. The other **${unverifiedCount}** have to verify with \`/team verify\`.`
+    );
+  }
+  return 'Everyone still has to verify with `/team verify`.';
+}
+
+// /tournament repair: the wizard that finds and fixes broken team roles, channels and access.
+// It checks one team when `team` is given, else every team.
+async function openRepairWizard(interaction, tournament) {
+  const typedTeam = interaction.options.getString('team');
+  const onlyTeam = typedTeam ? tournamentPlay.findTeam(tournament, typedTeam) : null;
+  if (typedTeam && !onlyTeam) return replyWhyNot(interaction, { reason: 'noTeam' });
+  await deferPrivateReply(interaction);
+  const tournamentRepair = require('../../utils/server/tournamentRepair');
+  return interaction.editReply(await tournamentRepair.wizard(
+    interaction.guild,
+    tournament.id,
+    onlyTeam?.id ?? null,
+    interaction.user.id,
+  ));
+}
+
+// /tournament seed, roster-add and roster-remove: each is about one team.
+async function runTeamSubcommand(interaction, subcommand, tournament) {
+  const team = tournamentPlay.findTeam(tournament, interaction.options.getString('team'));
+  if (!team) return replyWhyNot(interaction, { reason: 'noTeam' });
+  if (subcommand === 'seed') return seedTeam(interaction, tournament, team);
+  const user = interaction.options.getUser('member');
+  if (subcommand === 'roster-add') return addToRoster(interaction, tournament, team, user);
+  return removeFromRoster(interaction, tournament, team, user);
+}
+
+// /tournament seed: gives a team its seed.
+// It only counts when the tournament uses Staff Set It seeding.
+async function seedTeam(interaction, tournament, team) {
+  const seeding = await tournamentPlay.setSeed(
+    tournament.id,
+    team.id,
+    interaction.options.getInteger('seed'),
+  );
+  if (!seeding.ok) return replyWhyNot(interaction, seeding);
+  const unusedText = tournament.seeding === 'staff'
+    ? ''
+    : `\n\nThis tournament seeds **${tournaments.SEEDINGS[tournament.seeding]}**, so the seed is not used.`;
+  return privateReply(
+    interaction,
+    `**${team.name}** is seed **${seeding.team.seed}**.${unusedText}`,
+  );
+}
+
+// /tournament roster-add: puts a member on a team as a Player or a Substitute,
+// also after rosters lock.
+// Gives them the team role and tells the Captain.
+async function addToRoster(interaction, tournament, team, user) {
+  if (user.bot) return privateReply(interaction, BOT_CANT_PLAY_TEXT);
+  const { guild } = interaction;
+  const asSubstitute = interaction.options.getBoolean('substitute') ?? false;
+  const adding = await tournamentPlay.organizerAdd(tournament.id, team.id, user.id, asSubstitute);
+  if (!adding.ok) return replyWhyNot(interaction, adding);
+  await tournaments.giveRole(guild, team, user.id);
+  const verifiedIds = await tournamentPlay.autoVerify(guild, tournament, [user.id]);
+  const verifyText = verifiedIds.length > 0
+    ? 'They are already verified.'
+    : 'They have to verify with `/team verify`.';
+  const rosterSpot = asSubstitute ? 'Substitute' : 'Player';
+  await tournamentPlay.tellCaptain(
+    guild,
+    tournament,
+    team,
+    `An organizer put ${user} on the team as a ${rosterSpot}. ${verifyText}`,
+  );
+  return privateReply(
+    interaction,
+    `${user} is on **${team.name}** as a ${rosterSpot}. ${verifyText}`,
+  );
+}
+
+// /tournament roster-remove: takes a member off a team. A team left with nobody on it is removed.
+async function removeFromRoster(interaction, tournament, team, user) {
+  const removal = await tournamentPlay.organizerRemove(tournament.id, team.id, user.id);
+  if (!removal.ok) return replyWhyNot(interaction, removal);
+  await deferPrivateReply(interaction);
+  await tournamentPlay.afterDrop(
+    interaction.guild,
+    removal,
+    user.id,
+    `An organizer took ${user} off the team.`,
+  );
+  const disbandedText = removal.disbanded ? ' Nobody was left on it, so the team is removed.' : '';
+  return editReplyText(interaction, `${user} is off **${team.name}**.${disbandedText}`);
+}
+

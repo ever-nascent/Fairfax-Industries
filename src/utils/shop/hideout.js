@@ -180,7 +180,7 @@ async function panelMessage(guild, ownerId, hideout, now = Date.now()) {
   const voice = guild.channels.cache.get(hideout.voiceId);
   const icon = require('../guild').emojiNamed(guild, 'hideout')?.imageURL();
   const nextRename = hideout.renamedAt + RENAME_EVERY_MS;
-  const members = hideout.members.length ? `${hideout.members.length}: ${hideout.members.map((id) => `<@${id}>`).join(', ')}` : 'Just you';
+  const members = hideout.members.length ? `${hideout.members.length}: ${hideout.members.map((id) => `<@${id}>`).join(', ')}` : 'Just You';
   const embed = new EmbedBuilder()
     .setColor(COLOR)
     .setAuthor({ name: 'Hideout', iconURL: icon })
@@ -189,8 +189,8 @@ async function panelMessage(guild, ownerId, hideout, now = Date.now()) {
     .setDescription('Your keys, pal. Only you, staff and the people you add can get in here.')
     .addFields(
       { name: 'Owner', value: `<@${ownerId}>`, inline: true },
-      { name: 'Voice Limit', value: voice?.userLimit ? String(voice.userLimit) : 'No limit', inline: true },
-      { name: 'Rename', value: nextRename <= now ? 'Available now' : `Next <t:${Math.floor(nextRename / 1000)}:R>`, inline: true },
+      { name: 'Voice Limit', value: voice?.userLimit ? String(voice.userLimit) : 'No Limit', inline: true },
+      { name: 'Rename', value: nextRename <= now ? 'Available Now' : `Next <t:${Math.floor(nextRename / 1000)}:R>`, inline: true },
       { name: 'Members', value: members.slice(0, 1024) },
     );
   const id = (action) => `${PANEL_ID}:${ownerId}:${action}`;
@@ -199,7 +199,7 @@ async function panelMessage(guild, ownerId, hideout, now = Date.now()) {
   const removable = hideout.members.slice(0, 25);
   const remove = new StringSelectMenuBuilder()
     .setCustomId(id('remove_pick'))
-    .setPlaceholder(removable.length ? 'Remove Members' : 'Remove Members (Nobody Added Yet)')
+    .setPlaceholder(removable.length ? 'Remove Members' : 'Remove Members: Nobody Added Yet')
     .setMinValues(1)
     .setMaxValues(Math.max(removable.length, 1))
     .setDisabled(!removable.length)
@@ -253,7 +253,7 @@ function panelModal(action, ownerId, hideout, guild) {
     const voice = guild.channels.cache.get(hideout.voiceId);
     return new ModalBuilder().setCustomId(id('rename_modal')).setTitle('Rename Your Hideout').addComponents(
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder().setCustomId('name').setLabel('New Name (Both Channels)').setStyle(TextInputStyle.Short).setMaxLength(90).setRequired(true).setValue(voice?.name ?? ''),
+        new TextInputBuilder().setCustomId('name').setLabel('New Name for Both Channels').setStyle(TextInputStyle.Short).setMaxLength(90).setRequired(true).setValue(voice?.name ?? ''),
       ),
     );
   }

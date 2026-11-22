@@ -7,8 +7,8 @@ const { HIDEOUT_PRICE, HIDEOUT_LEVEL } = require('./hideout');
 
 // Every price, by key. `section` is the Shop section it belongs to (/shop-config turns sections on and off).
 const ITEMS = {
-  icon: { label: 'Hero Card (Icon)', section: 'hero-cards', price: 800 * SCALE },
-  portrait: { label: 'Hero Card (Full Portrait)', section: 'hero-cards', price: 3200 * SCALE },
+  icon: { label: 'Hero Card: Icon', section: 'hero-cards', price: 800 * SCALE },
+  portrait: { label: 'Hero Card: Full Portrait', section: 'hero-cards', price: 3200 * SCALE },
   boost: { label: 'Soul Boost', section: 'soul-boost', price: BOOST_PRICE },
   rejuv: { label: 'Rejuv', section: 'rejuv', price: REJUV_PRICE },
   hideout: { label: 'Hideout', section: 'hideout', price: HIDEOUT_PRICE },

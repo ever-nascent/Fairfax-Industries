@@ -1,4 +1,4 @@
-// The /descend bug sweep (descent.js): every hero with ability logic goes through whole runs with random play (picks, skips, a full build's
+// The /farm descend bug sweep (descent.js): every hero with ability logic goes through whole runs with random play (picks, skips, a full build's
 // swaps, ability points, walking past rivals, bosses' buffs and legendaries) until it falls or reaches --rooms. Every room's fight is checked
 // (health a real number between 0 and the max, frames to replay) and every screen it would show against Discord's limits.
 // Run: node tools/descend-smoke.js [hero] [--seeds=3 --rooms=60 --ascension=0]   (a temp data folder; never touches data/)

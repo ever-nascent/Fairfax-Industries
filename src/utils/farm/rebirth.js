@@ -1,7 +1,7 @@
-// Rebirth: a hero that has won a siege and then clears /descend on Ascension 11 or higher is reborn.
+// Rebirth: a hero that has won a siege and then clears /farm descend on Ascension 11 or higher is reborn.
 // The rank follows the highest ascension that hero has cleared (so a first clear on Ascension 20 is Eternus at once), and only a clear above its
 // previous best counts. Ten ranks, Seeker (Ascension 11) to Eternus (Ascension 20), each a permanent +2% health, weapon damage and spirit power,
-// in the farm and in /descend. A hero keeps `rebirth` (that ascension) and `sieged` (it has won a siege) in its own part of the farm record (play.js).
+// in the farm and in /farm descend. A hero keeps `rebirth` (that ascension) and `sieged` (it has won a siege) in its own part of the farm record (play.js).
 
 const RANKS = ['Seeker', 'Acolyte', 'Sentinel', 'Mystic', 'Ritualist', 'Emissary', 'Oracle', 'Phantom', 'Ascendant', 'Eternus']; // the :rank_<name>: emojis, without the divisions
 const FIRST = 11; // the first ascension that counts: rebirths start past Ascension 10

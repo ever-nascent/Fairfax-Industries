@@ -1,157 +1,454 @@
-// /ticket-config (Manage Server): set tickets up (`setup`), make and post panels (`panel-*`), choose staff (`addadmin`, `addsupport`,...), the blacklist and the transcript channel.
-// A slash command. `data` is what Discord shows (name, description, options); `execute` runs when someone uses it. Rules and messages: utils/server/tickets.js.
-const { SlashCommandBuilder, PermissionFlagsBits, ChannelType, ActionRowBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+// /ticket-config (Manage Server): set tickets up (`setup`), make and post panels (`panel-*`),
+// choose staff (`addadmin`, `addsupport`,...), the blacklist and the transcript channel.
+// A slash command. `data` is what Discord shows (name, description, options);
+// `execute` runs when someone uses it.
+// Rules and messages: utils/server/tickets.js.
+const {
+  SlashCommandBuilder,
+  PermissionFlagsBits,
+  ChannelType,
+  ActionRowBuilder,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+} = require('discord.js');
 const { requirePermission } = require('../../utils/permissions');
 const { privateReply, replyEmbed } = require('../../utils/embeds');
-const K = require('../../utils/server/tickets');
+const tickets = require('../../utils/server/tickets');
+const { preview, filled } = require('../../utils/preview');
 
-const mention = (id) => `<@&${id}>`;
-const list = (ids, role) => (ids.length ? ids.map((id) => (role ? mention(id) : `<@${id}>`)).join(', ') : 'None');
-const text = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
-const mentionable = (o) => o.setName('user_or_role').setDescription('A member or a role').setRequired(true);
+const TEXT_CHANNEL_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
+
+const roleMention = (id) => `<@&${id}>`;
+const memberMention = (id) => `<@${id}>`;
+// The ids written with `toMention` and joined by commas, or 'None' when there are none.
+const mentionList = (ids, toMention) => (ids.length ? ids.map(toMention).join(', ') : 'None');
+const hoursOrOff = (hours) => (hours ? `**${hours}** hours` : 'Off');
+
+// The `user_or_role` option of addadmin, removeadmin and blacklist.
+const userOrRoleOption = (option) => option
+  .setName('user_or_role')
+  .setDescription('A member or a role')
+  .setRequired(true);
+// The `panel` option, which autocompletes this server's panels by name.
+const panelOption = (option) => option
+  .setName('panel')
+  .setDescription('The panel')
+  .setAutocomplete(true)
+  .setRequired(true);
+const roleOption = (option) => option.setName('role').setDescription('Role').setRequired(true);
+
+// The panel at the `panel` option, or null when it is gone or belongs to another server.
+async function getPickedPanel(interaction) {
+  const panel = await tickets.getPanel(interaction.options.getString('panel'));
+  if (!panel || panel.guildId !== interaction.guild.id) return null;
+  return panel;
+}
+
+// /ticket-config setup: makes the staff roles, a transcripts channel and a ticket category.
+// Refuses when tickets already have admin or support roles.
+async function setUpTickets(interaction) {
+  const { guild } = interaction;
+  const settings = await tickets.getSettings(guild.id);
+  if (settings.adminRoles.length || settings.supportRoles.length) {
+    return privateReply(interaction, 'Tickets are already set up. Use `viewstaff`, `addsupport` and `transcripts` to change them.');
+  }
+  await interaction.deferReply({ flags: 64 });
+  const { admin, support, transcripts, category } = await tickets.setupStaff(guild);
+  return interaction.editReply({
+    embeds: [replyEmbed(`Tickets are set up.\n\n**Roles**\n${admin}, ${support}\n\n**Transcripts**\n${transcripts}\n\n**Category**\n${category}\n\nMake a panel with \`/ticket-config panel-create\`.`)],
+  });
+}
+
+// The panel staff are making, from the panel-create options. Nothing is saved until it is posted.
+function readDraftPanel(interaction, channel) {
+  const { options } = interaction;
+  const supportRole = options.getRole('support_role');
+  return {
+    name: options.getString('name').slice(0, 100),
+    channelId: channel.id,
+    categoryId: options.getChannel('category')?.id,
+    supportRoles: supportRole ? [supportRole.id] : [],
+    welcome: options.getString('message')?.slice(0, 1500) ?? null,
+    label: options.getString('button')?.slice(0, 80) ?? 'Open a Ticket',
+    thread: options.getBoolean('thread'),
+  };
+}
+
+// The Edit Text pop-up's inputs, filled in with the draft panel's title, text and button label.
+const buildPanelTextInputs = (draftPanel) => [
+  new TextInputBuilder()
+    .setCustomId('name')
+    .setLabel('Title')
+    .setStyle(TextInputStyle.Short)
+    .setMaxLength(100)
+    .setValue(draftPanel.name),
+  filled(
+    new TextInputBuilder()
+      .setCustomId('welcome')
+      .setLabel('Text')
+      .setStyle(TextInputStyle.Paragraph)
+      .setMaxLength(1500)
+      .setRequired(false),
+    draftPanel.welcome,
+  ),
+  new TextInputBuilder()
+    .setCustomId('label')
+    .setLabel('Button')
+    .setStyle(TextInputStyle.Short)
+    .setMaxLength(80)
+    .setValue(draftPanel.label),
+];
+
+// Saves the draft panel and posts it in `channel`. Returns { done } once posted.
+// If the post fails, it deletes the saved panel again and returns { retry }: the preview stays up.
+async function postDraftPanel(guild, channel, draftPanel) {
+  const panel = await tickets.createPanel(guild.id, draftPanel);
+  try {
+    await tickets.postPanel(guild, panel);
+  } catch (error) {
+    console.error('[tickets] Panel post failed:', error);
+    await tickets.deletePanel(guild, panel.id);
+    return { retry: `I could not post in ${channel}. I need View Channel, Send Messages and Embed Links there.` };
+  }
+  return { done: `Posted the **${panel.name}** panel in ${channel}.` };
+}
+
+// /ticket-config panel-create: a private preview of the new panel,
+// with buttons to edit its text and post it.
+function previewNewPanel(interaction) {
+  const { guild } = interaction;
+  const channel = interaction.options.getChannel('channel') ?? interaction.channel;
+  const draftPanel = readDraftPanel(interaction, channel);
+  return preview(interaction, {
+    view: () => {
+      const panelMessage = tickets.panelMessage(draftPanel, guild);
+      return {
+        embeds: [replyEmbed(`Members will see this in ${channel}.`), ...panelMessage.embeds],
+        components: panelMessage.components,
+      };
+    },
+    edits: [{
+      label: 'Edit Text',
+      title: 'Ticket Panel',
+      inputs: () => buildPanelTextInputs(draftPanel),
+      apply: (fields) => {
+        Object.assign(draftPanel, {
+          name: fields.name,
+          welcome: fields.welcome || null,
+          label: fields.label,
+        });
+        return null;
+      },
+    }],
+    post: () => postDraftPanel(guild, channel, draftPanel),
+  });
+}
+
+// /ticket-config panel-delete: deletes a panel and its message. Tickets already open stay open.
+async function deletePickedPanel(interaction) {
+  const panelId = interaction.options.getString('panel');
+  const wasDeleted = await tickets.deletePanel(interaction.guild, panelId);
+  return privateReply(
+    interaction,
+    wasDeleted ? 'Deleted the panel. Tickets already open stay open.' : tickets.WHY_NOT.gone,
+  );
+}
+
+// /ticket-config form-set: opens a pop-up where staff type the panel's questions, one per line.
+// Its submit is handled in components/tickets.js by its FORMSET_ID.
+async function showFormQuestionsPopup(interaction) {
+  const panel = await getPickedPanel(interaction);
+  if (!panel) return privateReply(interaction, tickets.WHY_NOT.gone);
+  const questionsInput = new TextInputBuilder()
+    .setCustomId('questions')
+    .setLabel('Up to 5 Questions, One per Line')
+    .setStyle(TextInputStyle.Paragraph)
+    .setValue((panel.form ?? []).join('\n'))
+    .setMaxLength(500)
+    .setRequired(true);
+  return interaction.showModal(new ModalBuilder()
+    .setCustomId(`${tickets.FORMSET_ID}:${panel.id}`)
+    .setTitle('Form Questions')
+    .addComponents(new ActionRowBuilder().addComponents(questionsInput)));
+}
+
+// /ticket-config form-clear: removes a panel's form questions.
+async function clearPanelForm(interaction) {
+  const panel = await getPickedPanel(interaction);
+  if (!panel) return privateReply(interaction, tickets.WHY_NOT.gone);
+  await tickets.clearForm(panel.id);
+  return privateReply(interaction, `**${panel.name}** has no form now.`);
+}
+
+// /ticket-config panel-mode: switches a panel between channel tickets and private thread tickets.
+async function setPanelMode(interaction) {
+  const panel = await getPickedPanel(interaction);
+  if (!panel) return privateReply(interaction, tickets.WHY_NOT.gone);
+  const isThread = interaction.options.getBoolean('thread');
+  await tickets.setPanelMode(panel.id, isThread);
+  return privateReply(
+    interaction,
+    isThread
+      ? `**${panel.name}** makes private threads in <#${panel.channelId}> now. I need Create Private Threads, Send Messages in Threads and Manage Threads there.`
+      : `**${panel.name}** makes channels now.`,
+  );
+}
+
+// One line of the panel list: its name and channel, and whether it makes threads or has a form.
+function describePanel(panel) {
+  const threadNote = panel.thread ? ', threads' : '';
+  const formNote = panel.form?.length ? `, **${panel.form.length}** form questions` : '';
+  return `**${panel.name}** in <#${panel.channelId}>${threadNote}${formNote}`;
+}
+
+// /ticket-config panel-list: every panel on this server.
+async function listPanels(interaction) {
+  const panels = await tickets.guildPanels(interaction.guild.id);
+  const panelLines = panels.length
+    ? panels.map(describePanel).join('\n')
+    : 'None. Make one with `/ticket-config panel-create`.';
+  return privateReply(interaction, `**Panels**\n${panelLines}`);
+}
+
+// /ticket-config feedback: turns the DM that asks members to rate a closed ticket on or off.
+async function setFeedback(interaction) {
+  const isOn = interaction.options.getBoolean('on');
+  await tickets.saveSettings(interaction.guild.id, (settings) => ({ ...settings, feedback: isOn }));
+  return privateReply(
+    interaction,
+    isOn
+      ? 'Members are asked to rate their ticket after it closes.'
+      : 'Members are no longer asked to rate their tickets.',
+  );
+}
+
+// /ticket-config autoclose: saves the auto-close rules that were given, then shows all of them.
+// An option left empty keeps its saved value.
+async function setAutoClose(interaction) {
+  const { options } = interaction;
+  const savedSettings = await tickets.saveSettings(interaction.guild.id, (settings) => ({
+    ...settings,
+    autoclose: {
+      inactiveHours: options.getInteger('inactive_hours') ?? settings.autoclose.inactiveHours,
+      noResponseHours: options.getInteger('no_response_hours') ?? settings.autoclose.noResponseHours,
+      onLeave: options.getBoolean('on_leave') ?? settings.autoclose.onLeave,
+    },
+  }));
+  const { autoclose } = savedSettings;
+  return privateReply(
+    interaction,
+    `**Auto-Close**\nNo message for: ${hoursOrOff(autoclose.inactiveHours)}\nNo staff answer for: ${hoursOrOff(autoclose.noResponseHours)}\nOpener leaves the server: ${autoclose.onLeave ? 'On' : 'Off'}`,
+  );
+}
+
+// /ticket-config viewstaff: the ticket admin and support roles, and who is blacklisted.
+async function showStaff(interaction) {
+  const settings = await tickets.getSettings(interaction.guild.id);
+  const adminMentions = mentionList(settings.adminRoles, roleMention);
+  const supportMentions = mentionList(settings.supportRoles, roleMention);
+  const blacklistedMentions = mentionList(settings.blacklist, memberMention);
+  return privateReply(
+    interaction,
+    `**Ticket Admins**\n${adminMentions}\n\n**Ticket Support**\n${supportMentions}\n\n**Blacklisted**\n${blacklistedMentions}`,
+  );
+}
+
+// /ticket-config transcripts: where closed tickets' transcripts are posted.
+async function setTranscriptChannel(interaction) {
+  const channel = interaction.options.getChannel('channel');
+  await tickets.saveSettings(interaction.guild.id, (settings) => ({
+    ...settings,
+    transcriptChannelId: channel.id,
+  }));
+  return privateReply(interaction, `Transcripts go to ${channel}.`);
+}
+
+// /ticket-config addsupport and removesupport: makes a role ticket support, or takes it away.
+async function setSupportRole(interaction) {
+  const role = interaction.options.getRole('role');
+  const isAdding = interaction.options.getSubcommand() === 'addsupport';
+  await tickets.toggleIn(interaction.guild.id, 'supportRoles', role.id, isAdding);
+  return privateReply(
+    interaction,
+    isAdding ? `${role} is now ticket support.` : `${role} is no longer ticket support.`,
+  );
+}
+
+// /ticket-config blacklist: blocks a member or role from opening tickets,
+// or unblocks one already blocked.
+async function toggleBlacklisted(interaction) {
+  const settings = await tickets.getSettings(interaction.guild.id);
+  const memberOrRole = interaction.options.getMentionable('user_or_role');
+  const isBlocking = !settings.blacklist.includes(memberOrRole.id);
+  await tickets.toggleIn(interaction.guild.id, 'blacklist', memberOrRole.id, isBlocking);
+  return privateReply(
+    interaction,
+    isBlocking
+      ? `${memberOrRole} can no longer open tickets.`
+      : `${memberOrRole} can open tickets again.`,
+  );
+}
+
+// /ticket-config addadmin and removeadmin: gives a role ticket admin access, or takes it away.
+// Admin roles only: a single member gets no role list entry, so admins are roles.
+async function setAdminRole(interaction) {
+  const memberOrRole = interaction.options.getMentionable('user_or_role');
+  const isRole = 'permissions' in memberOrRole && !memberOrRole.user;
+  if (!isRole) {
+    return privateReply(interaction, 'Ticket admin is given to a role. Pick a role, then give it to the member.');
+  }
+  const isAdding = interaction.options.getSubcommand() === 'addadmin';
+  await tickets.toggleIn(interaction.guild.id, 'adminRoles', memberOrRole.id, isAdding);
+  return privateReply(
+    interaction,
+    isAdding
+      ? `${memberOrRole} is now ticket admin.`
+      : `${memberOrRole} is no longer ticket admin.`,
+  );
+}
+
+// The function each subcommand runs. addadmin and removeadmin are the fallback in `execute`.
+const SUBCOMMAND_HANDLERS = {
+  setup:           setUpTickets,
+  'panel-create':  previewNewPanel,
+  'panel-delete':  deletePickedPanel,
+  'form-set':      showFormQuestionsPopup,
+  'form-clear':    clearPanelForm,
+  'panel-mode':    setPanelMode,
+  'panel-list':    listPanels,
+  feedback:        setFeedback,
+  autoclose:       setAutoClose,
+  viewstaff:       showStaff,
+  transcripts:     setTranscriptChannel,
+  addsupport:      setSupportRole,
+  removesupport:   setSupportRole,
+  blacklist:       toggleBlacklisted,
+};
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('ticket-config')
-    .setDescription('Staff: set up tickets, panels, staff and the blacklist')
+    .setDescription('Staff: set up tickets, panels, staff and the blacklist.')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-    .addSubcommand((s) => s.setName('setup').setDescription('Make the Ticket Admin and Ticket Support roles, a transcripts channel and a ticket category'))
-    .addSubcommand((s) => s.setName('panel-create').setDescription('Make a panel and post it')
-      .addStringOption((o) => o.setName('name').setDescription('The panel title').setRequired(true))
-      .addChannelOption((o) => o.setName('channel').setDescription('Where to post it (empty = here)').addChannelTypes(...text))
-      .addChannelOption((o) => o.setName('category').setDescription('Where its tickets are made').addChannelTypes(ChannelType.GuildCategory))
-      .addRoleOption((o) => o.setName('support_role').setDescription('Staff for this panel only (empty = the server\'s support roles)'))
-      .addStringOption((o) => o.setName('message').setDescription('The text on the panel and in each ticket'))
-      .addStringOption((o) => o.setName('button').setDescription('The button\'s label'))
-      .addBooleanOption((o) => o.setName('thread').setDescription('Make each ticket a private thread in the panel\'s channel instead of a channel')))
-    .addSubcommand((s) => s.setName('panel-mode').setDescription('Switch a panel between channel tickets and thread tickets')
-      .addStringOption((o) => o.setName('panel').setDescription('The panel').setAutocomplete(true).setRequired(true))
-      .addBooleanOption((o) => o.setName('thread').setDescription('True = private threads, false = channels').setRequired(true)))
-    .addSubcommand((s) => s.setName('panel-delete').setDescription('Delete a panel and its message').addStringOption((o) => o.setName('panel').setDescription('The panel').setAutocomplete(true).setRequired(true)))
-    .addSubcommand((s) => s.setName('panel-list').setDescription('Every panel'))
-    .addSubcommand((s) => s.setName('form-set').setDescription('Ask questions before a ticket opens (a pop-up takes the questions)').addStringOption((o) => o.setName('panel').setDescription('The panel').setAutocomplete(true).setRequired(true)))
-    .addSubcommand((s) => s.setName('form-clear').setDescription('Remove a panel\'s form').addStringOption((o) => o.setName('panel').setDescription('The panel').setAutocomplete(true).setRequired(true)))
-    .addSubcommand((s) => s.setName('feedback').setDescription('Ask members to rate a ticket (and comment) in a DM after it closes').addBooleanOption((o) => o.setName('on').setDescription('On or off').setRequired(true)))
-    .addSubcommand((s) => s.setName('autoclose').setDescription('Close tickets by themselves (no options = show the rules)')
-      .addIntegerOption((o) => o.setName('inactive_hours').setDescription('Close after this many hours with no message (0 = off)').setMinValue(0).setMaxValue(720))
-      .addIntegerOption((o) => o.setName('no_response_hours').setDescription('Close after this many hours with no staff answer (0 = off)').setMinValue(0).setMaxValue(720))
-      .addBooleanOption((o) => o.setName('on_leave').setDescription('Close a ticket when its opener leaves the server')))
-    .addSubcommand((s) => s.setName('addadmin').setDescription('Give a member or role ticket admin access').addMentionableOption(mentionable))
-    .addSubcommand((s) => s.setName('removeadmin').setDescription('Take ticket admin access away').addMentionableOption(mentionable))
-    .addSubcommand((s) => s.setName('addsupport').setDescription('Make a role ticket support').addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true)))
-    .addSubcommand((s) => s.setName('removesupport').setDescription('Take ticket support away from a role').addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true)))
-    .addSubcommand((s) => s.setName('viewstaff').setDescription('Who has ticket admin and support access'))
-    .addSubcommand((s) => s.setName('blacklist').setDescription('Stop (or let again) a member or role opening tickets').addMentionableOption(mentionable))
-    .addSubcommand((s) => s.setName('transcripts').setDescription('Where closed tickets\' transcripts are posted').addChannelOption((o) => o.setName('channel').setDescription('Channel').addChannelTypes(...text).setRequired(true))),
+    .addSubcommand((subcommand) => subcommand
+      .setName('setup')
+      .setDescription('Make the Ticket Admin and Ticket Support roles, a transcripts channel and a ticket category.'))
+    .addSubcommand((subcommand) => subcommand
+      .setName('panel-create')
+      .setDescription('Make a panel: you see a preview before it is posted.')
+      .addStringOption((option) => option
+        .setName('name')
+        .setDescription('The panel title')
+        .setRequired(true))
+      .addChannelOption((option) => option
+        .setName('channel')
+        .setDescription('Where to post it. Leave empty for here.')
+        .addChannelTypes(...TEXT_CHANNEL_TYPES))
+      .addChannelOption((option) => option
+        .setName('category')
+        .setDescription('Where its tickets are made')
+        .addChannelTypes(ChannelType.GuildCategory))
+      .addRoleOption((option) => option
+        .setName('support_role')
+        .setDescription('Staff for this panel only. Leave empty for the server\'s support roles.'))
+      .addStringOption((option) => option
+        .setName('message')
+        .setDescription('The text on the panel and in each ticket'))
+      .addStringOption((option) => option.setName('button').setDescription('The button\'s label'))
+      .addBooleanOption((option) => option
+        .setName('thread')
+        .setDescription('Make each ticket a private thread in the panel\'s channel instead of a channel')))
+    .addSubcommand((subcommand) => subcommand
+      .setName('panel-mode')
+      .setDescription('Switch a panel between channel tickets and thread tickets.')
+      .addStringOption(panelOption)
+      .addBooleanOption((option) => option
+        .setName('thread')
+        .setDescription('True = private threads, false = channels')
+        .setRequired(true)))
+    .addSubcommand((subcommand) => subcommand
+      .setName('panel-delete')
+      .setDescription('Delete a panel and its message.')
+      .addStringOption(panelOption))
+    .addSubcommand((subcommand) => subcommand.setName('panel-list').setDescription('Every panel.'))
+    .addSubcommand((subcommand) => subcommand
+      .setName('form-set')
+      .setDescription('Ask questions before a ticket opens.')
+      .addStringOption(panelOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('form-clear')
+      .setDescription('Remove a panel\'s form.')
+      .addStringOption(panelOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('feedback')
+      .setDescription('Ask members to rate and comment on a ticket in a DM after it closes.')
+      .addBooleanOption((option) => option
+        .setName('on')
+        .setDescription('On or off')
+        .setRequired(true)))
+    .addSubcommand((subcommand) => subcommand
+      .setName('autoclose')
+      .setDescription('Close tickets by themselves. With no options, shows the rules.')
+      .addIntegerOption((option) => option
+        .setName('inactive_hours')
+        .setDescription('Close after this many hours with no message (0 = off)')
+        .setMinValue(0)
+        .setMaxValue(720))
+      .addIntegerOption((option) => option
+        .setName('no_response_hours')
+        .setDescription('Close after this many hours with no staff answer (0 = off)')
+        .setMinValue(0)
+        .setMaxValue(720))
+      .addBooleanOption((option) => option
+        .setName('on_leave')
+        .setDescription('Close a ticket when its opener leaves the server')))
+    .addSubcommand((subcommand) => subcommand
+      .setName('addadmin')
+      .setDescription('Give a member or role ticket admin access.')
+      .addMentionableOption(userOrRoleOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('removeadmin')
+      .setDescription('Take ticket admin access away.')
+      .addMentionableOption(userOrRoleOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('addsupport')
+      .setDescription('Make a role ticket support.')
+      .addRoleOption(roleOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('removesupport')
+      .setDescription('Take ticket support away from a role.')
+      .addRoleOption(roleOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('viewstaff')
+      .setDescription('Who has ticket admin and support access.'))
+    .addSubcommand((subcommand) => subcommand
+      .setName('blacklist')
+      .setDescription('Block or unblock a member or role from opening tickets.')
+      .addMentionableOption(userOrRoleOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('transcripts')
+      .setDescription('Where closed tickets\' transcripts are posted.')
+      .addChannelOption((option) => option
+        .setName('channel')
+        .setDescription('Channel')
+        .addChannelTypes(...TEXT_CHANNEL_TYPES)
+        .setRequired(true))),
 
+  // Answers the `panel` option with up to 25 of this server's panels whose name holds the typed text.
   async autocomplete(interaction) {
     const typed = interaction.options.getFocused().toLowerCase();
-    const panels = (await K.guildPanels(interaction.guildId)).filter((p) => p.name.toLowerCase().includes(typed));
-    return interaction.respond(panels.slice(0, 25).map((p) => ({ name: p.name.slice(0, 100), value: p.id })));
+    const panels = (await tickets.guildPanels(interaction.guildId))
+      .filter((panel) => panel.name.toLowerCase().includes(typed));
+    return interaction.respond(panels
+      .slice(0, 25)
+      .map((panel) => ({ name: panel.name.slice(0, 100), value: panel.id })));
   },
 
+  // Runs the subcommand's handler. Anything else is addadmin or removeadmin.
   async execute(interaction) {
     if (!(await requirePermission(interaction, PermissionFlagsBits.ManageGuild))) return;
-    const { guild } = interaction;
-    const sub = interaction.options.getSubcommand();
-    const say = (t) => privateReply(interaction, t);
-
-    if (sub === 'setup') {
-      const have = await K.getSettings(guild.id);
-      if (have.adminRoles.length || have.supportRoles.length) return say('Tickets are already set up. Use `viewstaff`, `addsupport` and `transcripts` to change them.');
-      await interaction.deferReply({ flags: 64 });
-      const admin =await guild.roles.create({ name: 'Ticket Admin', mentionable: false, reason: '/ticket-config setup' });
-      const support = await guild.roles.create({ name: 'Ticket Support', mentionable: false, reason: '/ticket-config setup' });
-      const staff = [admin.id, support.id, guild.client.user.id];
-      const hidden = [{ id: guild.id, deny: [PermissionFlagsBits.ViewChannel] }, ...staff.map((id) => ({ id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] }))];
-      const transcripts = await guild.channels.create({ name: 'ticket-transcripts', type: ChannelType.GuildText, permissionOverwrites: hidden, reason: '/ticket-config setup' });
-      const category = await guild.channels.create({ name: 'Tickets', type: ChannelType.GuildCategory, reason: '/ticket-config setup' });
-      await K.saveSettings(guild.id, (s) => ({ ...s, adminRoles: [...s.adminRoles, admin.id], supportRoles: [...s.supportRoles, support.id], transcriptChannelId: transcripts.id, categoryId: category.id }));
-      return interaction.editReply({ embeds: [replyEmbed(`Tickets are set up.\n\n**Roles**\n${admin}, ${support}\n\n**Transcripts**\n${transcripts}\n\n**Category**\n${category}\n\nMake a panel with \`/ticket-config panel-create\`.`)] });
-    }
-
-    if (sub === 'panel-create') {
-      const channel = interaction.options.getChannel('channel') ?? interaction.channel;
-      const role = interaction.options.getRole('support_role');
-      await interaction.deferReply({ flags: 64 });
-      const panel = await K.createPanel(guild.id, {
-        name: interaction.options.getString('name').slice(0, 100), channelId: channel.id, categoryId: interaction.options.getChannel('category')?.id,
-        supportRoles: role ? [role.id] : [], welcome: interaction.options.getString('message')?.slice(0, 1500), label: interaction.options.getString('button')?.slice(0, 80), thread: interaction.options.getBoolean('thread'),
-      });
-      try {
-        await K.postPanel(guild, panel);
-      } catch (error) {
-        console.error('[tickets] Panel post failed:', error);
-        await K.deletePanel(guild, panel.id);
-        return interaction.editReply({ embeds: [replyEmbed(`I could not post in ${channel}. I need View Channel, Send Messages and Embed Links there.`)] });
-      }
-      return interaction.editReply({ embeds: [replyEmbed(`Posted the **${panel.name}** panel in ${channel}.`)] });
-    }
-    if (sub === 'panel-delete') {
-      const done = await K.deletePanel(guild, interaction.options.getString('panel'));
-      return say(done ? 'Deleted the panel. Tickets already open stay open.' : K.WHY_NOT.gone);
-    }
-    if (sub === 'form-set' || sub === 'form-clear') {
-      const panel = await K.getPanel(interaction.options.getString('panel'));
-      if (!panel || panel.guildId !== guild.id) return say(K.WHY_NOT.gone);
-      if (sub === 'form-clear') {
-        await K.clearForm(panel.id);
-        return say(`**${panel.name}** has no form now.`);
-      }
-      return interaction.showModal(new ModalBuilder().setCustomId(`${K.FORMSET_ID}:${panel.id}`).setTitle('Form Questions').addComponents(
-        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('questions').setLabel('One question per line (up to 5)').setStyle(TextInputStyle.Paragraph)
-          .setValue((panel.form ?? []).join('\n')).setMaxLength(500).setRequired(true))));
-    }
-    if (sub === 'panel-mode') {
-      const panel = await K.getPanel(interaction.options.getString('panel'));
-      if (!panel || panel.guildId !== guild.id) return say(K.WHY_NOT.gone);
-      const thread = interaction.options.getBoolean('thread');
-      await K.setPanelMode(panel.id, thread);
-      return say(thread ? `**${panel.name}** makes private threads in <#${panel.channelId}> now. I need Create Private Threads, Send Messages in Threads and Manage Threads there.` : `**${panel.name}** makes channels now.`);
-    }
-    if (sub === 'panel-list') {
-      const panels = await K.guildPanels(guild.id);
-      return say(`**Panels**\n${panels.length ? panels.map((p) => `**${p.name}** in <#${p.channelId}>${p.thread ? ' (threads)' : ''}${p.form?.length ? ` (**${p.form.length}** form questions)` : ''}`).join('\n') : 'None. Make one with `/ticket-config panel-create`.'}`);
-    }
-
-    const settings = await K.getSettings(guild.id);
-    if (sub === 'feedback') {
-      const on = interaction.options.getBoolean('on');
-      await K.saveSettings(guild.id, (s) => ({ ...s, feedback: on }));
-      return say(on ? 'Members are asked to rate their ticket after it closes.' : 'Members are no longer asked to rate their tickets.');
-    }
-    if (sub === 'autoclose') {
-      const o = interaction.options;
-      const next = await K.saveSettings(guild.id, (s) => ({ ...s, autoclose: {
-        inactiveHours: o.getInteger('inactive_hours') ?? s.autoclose.inactiveHours,
-        noResponseHours: o.getInteger('no_response_hours') ?? s.autoclose.noResponseHours,
-        onLeave: o.getBoolean('on_leave') ?? s.autoclose.onLeave,
-      } }));
-      const a = next.autoclose;
-      const hours = (n) => (n ? `**${n}** hours` : 'Off');
-      return say(`**Auto-Close**\nNo message for: ${hours(a.inactiveHours)}\nNo staff answer for: ${hours(a.noResponseHours)}\nOpener leaves the server: ${a.onLeave ? 'On' : 'Off'}`);
-    }
-    if (sub === 'viewstaff') return say(`**Ticket Admins**\n${list(settings.adminRoles, true)}\n\n**Ticket Support**\n${list(settings.supportRoles, true)}\n\n**Blacklisted**\n${list(settings.blacklist)}`);
-    if (sub === 'transcripts') {
-      const channel = interaction.options.getChannel('channel');
-      await K.saveSettings(guild.id, (s) => ({ ...s, transcriptChannelId: channel.id }));
-      return say(`Transcripts go to ${channel}.`);
-    }
-    if (sub === 'addsupport' || sub === 'removesupport') {
-      const role = interaction.options.getRole('role');
-      await K.toggleIn(guild.id, 'supportRoles', role.id, sub === 'addsupport');
-      return say(sub === 'addsupport' ? `${role} is now ticket support.` : `${role} is no longer ticket support.`);
-    }
-    // addadmin / removeadmin / blacklist take a member or a role. Admin roles only: a single member gets no role list entry, so admins are roles.
-    const who = interaction.options.getMentionable('user_or_role');
-    const isRole = 'permissions' in who && !who.user;
-    if (sub === 'blacklist') {
-      const on = !settings.blacklist.includes(who.id);
-      await K.toggleIn(guild.id, 'blacklist', who.id, on);
-      return say(on ? `${who} can no longer open tickets.` : `${who} can open tickets again.`);
-    }
-    if (!isRole) return say('Ticket admin is given to a role. Pick a role, then give it to the member.');
-    await K.toggleIn(guild.id, 'adminRoles', who.id, sub === 'addadmin');
-    return say(sub === 'addadmin' ? `${who} is now ticket admin.` : `${who} is no longer ticket admin.`);
+    const runSubcommand = SUBCOMMAND_HANDLERS[interaction.options.getSubcommand()] ?? setAdminRole;
+    return runSubcommand(interaction);
   },
 };

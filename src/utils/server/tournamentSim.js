@@ -32,10 +32,9 @@ function runView(run, sim) {
   const { t } = sim;
   const now = B.resolve(t.bracket);
   const ready = P.readyIds(t.bracket);
-  const embed = P.bracketView(t);
-  embed.addFields({ name: 'Up Next', value: ready.length ? ready.map((m) => P.matchLine(t, m, now[m])).join('\n').slice(0, 1000) : 'Nothing is waiting.' });
+  const { embeds: [embed], files } = P.bracketMessage(t);
+  if (!files.length) embed.addFields({ name: 'Up Next', value: ready.length ? ready.map((m) => P.matchLine(t, m, now[m])).join('\n').slice(0, 1000) : 'Nothing is waiting.' });
   if (sim.log.length) embed.addFields({ name: 'Commands You Ran', value: sim.log.slice(-5).join('\n').slice(0, 1000) });
-  embed.setFooter({ text: 'Practice only. Nothing here is saved.' });
   const rows = [];
   const done = B.complete(t.bracket);
   if (sim.picked && now[sim.picked]?.state === 'ready') {
@@ -46,14 +45,14 @@ function runView(run, sim) {
       button(run, 'back', 'Back'),
     ));
   } else if (!done && ready.length) {
-    rows.push(row(new StringSelectMenuBuilder().setCustomId(id(run, 'match')).setPlaceholder('Run /tournament result: Pick A Match')
+    rows.push(row(new StringSelectMenuBuilder().setCustomId(id(run, 'match')).setPlaceholder('Run /tournament result: Pick a Match')
       .addOptions(ready.slice(0, 25).map((m) => ({ label: `${m}: ${P.teamName(t, now[m].a)} vs ${P.teamName(t, now[m].b)}`.slice(0, 100), value: m })))));
   }
   const controls = [];
-  if (!done) controls.push(button(run, 'next', 'Play Next Match At Random'), button(run, 'all', 'Play Everything At Random'));
-  controls.push(button(run, 'end', done ? 'End The Tournament' : 'Stop Practice', done ? ButtonStyle.Success : ButtonStyle.Danger));
+  if (!done) controls.push(button(run, 'next', 'Play Next Match at Random'), button(run, 'all', 'Play Everything at Random'));
+  controls.push(button(run, 'end', done ? 'End the Tournament' : 'Stop Practice', done ? ButtonStyle.Success : ButtonStyle.Danger));
   rows.push(row(...controls));
-  return { embeds: [embed], components: rows };
+  return { embeds: [embed], components: rows, files, attachments: [] }; // attachments: [] drops the old bracket picture
 }
 
 // Sends `text` to a team's channel (when the organizer chose channels). Never throws.
@@ -87,7 +86,7 @@ const randomWinner = (sim, matchId) => { const m = B.resolve(sim.t.bracket)[matc
 function finalView(sim) {
   const places = B.standings(sim.t.bracket).filter((p) => p.place)
     .map((p) => `**${p.place}.** ${p.teams.map((x) => P.teamName(sim.t, x)).join(', ')}`).join('\n');
-  return { embeds: [replyEmbed(`${places || 'No result yet.'}\n\nThat is what \`/tournament end\` posts. Nothing was saved.`).setTitle('Practice Cup: Final Places')], components: [] };
+  return { embeds: [replyEmbed(`${places || 'No result yet.'}\n\nThat is what \`/tournament end\` posts.`).setTitle('Practice Cup: Final Places')], components: [] };
 }
 
 async function makeChannels(interaction, sim) {
@@ -119,7 +118,7 @@ async function simulate(interaction) {
   const sim = { format: 'single', count: 4, t: null, log: [], channels: new Map(), category: null, picked: null };
 
   const intro = () => ({
-    embeds: [replyEmbed('A practice tournament with fake teams. You get the real bracket and can run the commands an organizer uses, with buttons. No member is pinged.\n\nPick a format and how many teams, then press **Start**.').setTitle('Tournament Simulation')],
+    embeds: [replyEmbed('A practice tournament with fake teams. You get the real bracket and can run the commands an organizer uses, with buttons.\n\nPick a format and how many teams, then press **Start**.').setTitle('Tournament Simulation')],
     components: [
       row(new StringSelectMenuBuilder().setCustomId(id(run, 'format')).setPlaceholder('Format')
         .addOptions(Object.entries(T.FORMATS).map(([value, label]) => ({ label, value, default: value === sim.format })))),
@@ -129,7 +128,7 @@ async function simulate(interaction) {
     ],
   });
   const question = () => ({
-    embeds: [replyEmbed('Real tournaments can give every team its own channel. Do you want to **create team channels** for this practice?\n\nIt makes a private category (only you and the bot see it) with one channel per team. The bot posts each team\'s matches and results there, so you see what teams see. Everything is deleted when you finish.').setTitle('Create Team Channels?')],
+    embeds: [replyEmbed('Real tournaments can give every team its own channel. Do you want to **create team channels** for this practice?\n\nIt makes a private category with one channel per team, where the Bot posts each team\'s matches and results. The category is deleted when the practice ends.').setTitle('Create Team Channels?')],
     components: [row(button(run, 'channels-yes', 'Yes, Create Them', ButtonStyle.Success), button(run, 'channels-no', 'No, Skip Them'), button(run, 'stop', 'Cancel'))],
   });
 
@@ -141,7 +140,7 @@ async function simulate(interaction) {
     sim.t = fakeTournament(sim.format, sim.count);
     let note = null;
     if (withChannels) {
-      try { await makeChannels(interaction, sim); } catch (e) { await cleanup(sim); note = "I couldn't make the channels (I need **Manage Channels**). Going on without them."; }
+      try { await makeChannels(interaction, sim); } catch (e) { await cleanup(sim); note = "I couldn't make the channels. I need **Manage Channels**. Going on without them."; }
     }
     announceNew(sim, []);
     if (sim.channels.size) for (const team of Object.values(sim.t.teams)) say(sim, team.id, `**${team.name}**: this is your team channel. Matches and results show up here.`);
@@ -156,7 +155,7 @@ async function simulate(interaction) {
       if (key === 'start') return i.update(question());
       if (key === 'channels-yes') return begin(i, true);
       if (key === 'channels-no') return begin(i, false);
-      if (key === 'stop') { collector.stop('finished'); await cleanup(sim); return i.update({ embeds: [replyEmbed('Practice stopped. Nothing was saved.')], components: [] }); }
+      if (key === 'stop') { collector.stop('finished'); await cleanup(sim); return i.update({ embeds: [replyEmbed('Practice stopped.')], components: [] }); }
       if (key === 'match') { sim.picked = i.values[0]; return i.update(runView(run, sim)); }
       if (key === 'back') { sim.picked = null; return i.update(runView(run, sim)); }
       if (key === 'win') { report(sim, sim.picked, arg); sim.picked = null; return i.update(runView(run, sim)); }
@@ -174,7 +173,7 @@ async function simulate(interaction) {
         collector.stop('finished');
         sim.log.push('`/tournament end`');
         if (done) for (const team of Object.values(sim.t.teams)) say(sim, team.id, '**Practice Cup** is over.');
-        const view = done ? finalView(sim) : { embeds: [replyEmbed('Practice stopped before the end. Nothing was saved.')], components: [] };
+        const view = done ? finalView(sim) : { embeds: [replyEmbed('Practice stopped before the end.')], components: [] };
         await i.update(view);
         await cleanup(sim);
       }
@@ -186,7 +185,7 @@ async function simulate(interaction) {
   collector.on('end', async (_c, reason) => {
     if (reason === 'finished') return;
     await cleanup(sim);
-    interaction.editReply({ embeds: [replyEmbed('The practice stopped waiting, and its channels are gone. Run `/tournament simulate` again.')], components: [] }).catch(() => {});
+    interaction.editReply({ embeds: [replyEmbed('The practice timed out. Run `/tournament simulate` again.')], components: [] }).catch(() => {});
   });
 }
 

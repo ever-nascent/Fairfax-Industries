@@ -1,5 +1,5 @@
 // Run: node --test
-// /descend's ascensions (descent.js ASCENSIONS, redesigned Oct 29): 20 levels, unlocked per member, fixed for the run.
+// /farm descend's ascensions (descent.js ASCENSIONS, redesigned Oct 29): 20 levels, unlocked per member, fixed for the run.
 process.env.DATA_DIR = require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'fairfax-test-'));
 process.env.FARM_FRAME_MS = '0';
 const test = require('./group')(__filename);
@@ -41,21 +41,20 @@ test('20 levels, each with a line and no name; ascension 0 keeps every number as
     [D.REST, D.SKIP_HEAL, 1, 12, 3, D.BOSS_BUFFS, D.SKIP_BUFFS, D.REROLLS_PER_FLOOR]);
   assert.ok(!r0.slowFarm && !r0.shortStock && !r0.deniedSouls && !r0.walkCost);
   const r20 = D.rules({ v: 2, ascension: 20, room: 31 });
-  assert.deepStrictEqual([r20.rest, r20.skipHeal, r20.maxItems, r20.maxRejuvs, r20.walkCost], [D.REST, 0.2, 12, 2, 0.1], 'every level stacks');
+  assert.deepStrictEqual([r20.rest, r20.skipHeal, r20.maxItems, r20.maxRejuvs, r20.walkCost], [D.REST, 0.2, 12, 2, 0.105], 'every level stacks');
   assert.ok(r20.slowFarm && r20.shortStock && r20.deniedSouls);
   assert.deepStrictEqual([9, 10, 20].map((a) => D.rules({ v: 2, ascension: a }).rerolls), [3, 3, 3].map(() => D.REROLLS_PER_FLOOR), 'every level keeps its rerolls');
-  assert.deepStrictEqual([0, 9, 10, 18].map((a) => [D.rivalHealth(a), D.allyHealth(a)]), [[0.7, 0.7], [0.7, 0.7], [0.85, 0.85], [0.85, 0.85]], 'A10: tougher heroes (Nov 6)');
+  assert.deepStrictEqual([0, 9, 10, 18].map((a) => [D.rivalHealth(a), D.allyHealth(a)]), [[0.7, 0.7], [0.7, 0.7], [0.855, 0.855], [0.855, 0.855]], 'A10: tougher heroes (Nov 6)');
   // a level only turns on its own change
   assert.ok(!D.rules({ v: 2, ascension: 4 }).slowFarm && D.rules({ v: 2, ascension: 5 }).slowFarm, 'A5');
   assert.ok(!D.rules({ v: 2, ascension: 8, room: 31 }).deniedSouls && D.rules({ v: 2, ascension: 9, room: 25 }).deniedSouls && !D.rules({ v: 2, ascension: 9, room: 20 }).deniedSouls, 'A9');
 });
 
-test('ascension 0 rooms roll none of the ascension extras; old runs keep their old rooms', () => {
+test('ascension 0 rooms roll none of the ascension extras', () => {
   for (let room = 1; room <= D.LAST_ROOM; room++) {
     const { ascension, ...spec } = D.roomSpec(5, room, 'Haze');
     assert.strictEqual(ascension, 0);
     assert.ok(!spec.first && !spec.siege && !spec.affix && (spec.groups ?? []).every((g) => !g.affix2), `room ${room}`);
-    assert.ok(D.specOf({ seed: 5, room, hero: 'Haze', ascension: 0 }, room).legacy, 'an old run (no `v`), ascension 0 too, keeps its old rooms');
   }
 });
 
@@ -137,25 +136,10 @@ test('the hero: locked item slots (A8), slow farm (A5), short stock (A15), Flee 
   assert.deepStrictEqual([count(14, 32), count(15, 2), count(15, 27), count(15, 32)], [3, 2, 2, 2]);
   const d3 = { ...D.newRun('Haze', 1, 3), health: 0.8 };
   D.walkAway(d3);
-  assert.ok(Math.abs(d3.health - 0.7) < 1e-9 && d3.room === 2, 'A3: Flee costs 10% health');
+  assert.ok(Math.abs(d3.health - 0.695) < 1e-9 && d3.room === 2, 'A3: Flee costs 10.5% health');
   const d2 = { ...D.newRun('Haze', 1, 2), health: 0.8 };
   D.walkAway(d2);
   assert.strictEqual(d2.health, 0.8);
-});
-
-test('runs started before the redesign finish on the old rules', () => {
-  const old = { ...D.newRun('Haze', 4, 6) };
-  delete old.v;
-  assert.ok(D.legacy(old) && !D.legacy(D.newRun('Haze', 4, 6)));
-  assert.strictEqual(D.rules(old).startHealth, 0.9, 'the old A6: start damaged');
-  assert.strictEqual(D.rules(D.newRun('Haze', 4, 6)).startHealth, 1);
-  assert.ok(D.specOf(old).legacy, 'its rooms come from the old rules');
-  old.health = 0.8;
-  D.walkAway(old);
-  assert.strictEqual(old.health, 0.8, 'walking away stays free');
-  const run = D.fightRoom(old, D.specOf(old), seeded(5));
-  assert.strictEqual(typeof run.won, 'boolean');
-  assert.ok(D.roomLine(D.specOf(old)));
 });
 
 test('unlocks are per member: clearing at N unlocks N + 1 for every hero; a run can only start at an unlocked level', async () => {

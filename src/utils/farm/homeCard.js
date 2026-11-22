@@ -1,4 +1,4 @@
-// The picture on the /base home screen: every target as a tile (picture, name, Ready or time left, payout), then this hour's bridge
+// The picture on the /farm base home screen: every target as a tile (picture, name, Ready or time left, payout), then this hour's bridge
 // buff and the day's Golden Statue buffs along the bottom. Same look as the roam card (roamCard.js).
 const path = require('node:path');
 const { createCanvas } = require('@napi-rs/canvas');

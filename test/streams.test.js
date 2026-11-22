@@ -28,7 +28,7 @@ const MIN = 60_000;
 const T0 = Date.now();
 
 for (const platform of ['twitch', 'tiktok']) {
-  test(`${platform}: pings @everyone once per broadcast, not on a quick reconnect`, async () => {
+  test(`${platform}: posts once per broadcast, not on a quick reconnect`, async () => {
     sent.length = 0;
     live[platform] = null;
     assert.strictEqual(await checkLive(platform, target(platform), T0), false); // first check, offline
@@ -42,7 +42,8 @@ for (const platform of ['twitch', 'tiktok']) {
     live[platform] = 'c';
     assert.strictEqual(await checkLive(platform, target(platform), T0 + 30 * MIN), true); // new stream after 24 min off
     assert.strictEqual(sent.length, 2);
-    assert.deepStrictEqual(sent[0].allowedMentions, { parse: ['everyone'] });
+    assert.deepStrictEqual(sent[0].allowedMentions, { parse: [] }); // nobody by default, never @everyone
+    assert.doesNotMatch(sent[0].content, /@everyone|@here/);
     live[platform] = null;
   });
 }
@@ -62,7 +63,8 @@ test('the messages link the stream; Twitch shows a thumbnail, TikTok the profile
   assert.strictEqual(tw.image.url, 'https://x/i.jpg');
   assert.strictEqual(tw.fields[0].value, 'Deadlock');
   const tt = liveMessage('tiktok', { name: 'charmed.dl', title: 't', url: 'https://www.tiktok.com/@charmed.dl/live', avatar: 'https://x/pfp.jpg' });
-  assert.match(tt.content, /is live on TikTok/);
+  assert.strictEqual(tt.content, ''); // no ping set: the embed says it all
+  assert.match(tt.embeds[0].toJSON().author.name, /Is Live on TikTok/);
   assert.strictEqual(tt.embeds[0].toJSON().thumbnail.url, 'https://x/pfp.jpg');
 });
 
@@ -77,9 +79,8 @@ test('the saved description goes under the title; empty means none', async () =>
 test('a ping setting changes what an alert mentions', () => {
   const s = { name: 'n', title: 't', url: 'https://x' };
   assert.deepStrictEqual(liveMessage('tiktok', s, '', 'none').allowedMentions, { parse: [] });
-  assert.match(liveMessage('tiktok', s, '', 'here').content, /^@here /);
   const role = liveMessage('tiktok', s, '', '123456');
-  assert.match(role.content, /^<@&123456> /);
+  assert.strictEqual(role.content, '<@&123456>');
   assert.deepStrictEqual(role.allowedMentions, { roles: ['123456'] });
 });
 
@@ -91,4 +92,64 @@ test('another server has its own state and nothing is set by default', async () 
   live.twitch = 'z';
   assert.strictEqual(await checkLive('twitch', other, T0), false); // its first check stays quiet, whatever Fairfax's state is
   live.twitch = null;
+});
+
+test('added streamers: capped, no duplicates, each has its own live state', async () => {
+  const S = require('../src/utils/server/streams');
+  assert.deepStrictEqual(await S.addStreamer('777', 'twitch', 'Alpha', 'u1'), { ok: true });
+  assert.deepStrictEqual(await S.addStreamer('777', 'twitch', 'alpha', 'u2'), { ok: false, reason: 'dup' });
+  assert.deepStrictEqual(await S.addStreamer('777', 'tiktok', 'alpha', 'u2'), { ok: true }, 'same name, other platform');
+  for (let i = 0; i < S.MAX_STREAMERS - 2; i++) await S.addStreamer('777', 'twitch', `name${i}`, 'u1');
+  assert.deepStrictEqual(await S.addStreamer('777', 'twitch', 'toomany', 'u1'), { ok: false, reason: 'full' });
+  assert.strictEqual((await S.getConfig('777')).streamers.length, S.MAX_STREAMERS);
+  assert.strictEqual(await S.removeStreamer('777', 'tiktok', 'alpha'), 'ok');
+  assert.strictEqual(await S.removeStreamer('777', 'tiktok', 'alpha'), 'none');
+  assert.strictEqual(await S.removeStreamer('777', 'twitch', 'ALPHA'), 'ok');
+  assert.strictEqual((await S.getConfig('778')).streamers.length, 0, 'another server starts empty');
+  // an added streamer's first check stays quiet and does not share state with the server's main Twitch
+  sent.length = 0;
+  live.twitch = 'q';
+  const target = { guildId: '777', login: 'name0', channel, stateName: S.streamerState('twitch', 'name0') };
+  assert.strictEqual(await S.checkLive('twitch', target, T0), false);
+  live.twitch = 'q2';
+  assert.strictEqual(await S.checkLive('twitch', target, T0 + 11 * 60_000), true);
+  live.twitch = null;
+});
+
+test('alerts ping @everyone only when staff chose it, and never @here', () => {
+  for (const ping of ['here', 'none', 'Everyone', '']) {
+    const m = liveMessage('twitch', { name: 'x', title: 't', url: 'https://www.twitch.tv/x' }, '', ping);
+    assert.deepStrictEqual(m.allowedMentions, { parse: [] });
+    assert.doesNotMatch(m.content, /@everyone|@here/);
+  }
+  const all = liveMessage('twitch', { name: 'x', title: 't', url: 'https://www.twitch.tv/x' }, '', 'everyone');
+  assert.deepStrictEqual(all.allowedMentions, { parse: ['everyone'] });
+  assert.strictEqual(all.content, '@everyone');
+  assert.deepStrictEqual(liveMessage('twitch', { name: 'x', title: 't', url: 'https://www.twitch.tv/x' }, '', '123').allowedMentions, { roles: ['123'] });
+});
+
+test('one streamer live on both platforms pings once', async () => {
+  const S = require('../src/utils/server/streams');
+  const both = (platform) => ({ guildId: '555', login: 'dual', channel, person: 'x:dual', ping: '123' });
+  sent.length = 0;
+  live.twitch = live.tiktok = null;
+  await S.checkLive('twitch', both(), T0);
+  await S.checkLive('tiktok', both(), T0);
+  live.twitch = 't1';
+  assert.strictEqual(await S.checkLive('twitch', both(), T0 + MIN), true);
+  live.tiktok = 'k1';
+  assert.strictEqual(await S.checkLive('tiktok', both(), T0 + 2 * MIN), true);
+  assert.strictEqual(sent.length, 2);
+  assert.strictEqual(sent[0].content, '<@&123>');
+  assert.strictEqual(sent[1].content, '', 'the second platform posts without the ping');
+  live.twitch = live.tiktok = null;
+});
+
+test('Twitch: a name that does not exist is refused, an offline one is fine', async () => {
+  const { PLATFORMS } = require('../src/utils/server/streams');
+  const saved = global.fetch;
+  global.fetch = async (url) => ({ ok: true, status: 200, json: async () => ({ data: url.includes('nobody') ? [] : [{}] }) });
+  await assert.rejects(PLATFORMS.twitch.verify('nobody'));
+  await PLATFORMS.twitch.verify('someone');
+  global.fetch = saved;
 });

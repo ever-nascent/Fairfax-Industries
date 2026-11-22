@@ -48,8 +48,8 @@ test('/quests shows the progress', async () => {
   const q = activeQuests(new Date()).find((x) => x.period === 'daily' && x.goal > 1);
   if (!q) return;
   await track(id, q.kind, 1);
-  const text = (await questsEmbed(id)).data.fields.map((f) => f.value).join('\n');
-  assert.ok(text.includes(`**1/${q.goal}** ${q.text}`));
+  const text = (await questsEmbed(id)).data.description;
+  assert.ok(text.includes(`**1/${q.goal}:** ${q.text}`));
 });
 
 test('reset-all takes every server balance to 0 with one ledger line each', async () => {

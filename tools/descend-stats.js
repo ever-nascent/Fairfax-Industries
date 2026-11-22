@@ -1,4 +1,4 @@
-// What the /descend run log says (src/utils/farm/descentLog.js, data/descentLog.jsonl): where runs end, what kills them, which affixes, bosses and items
+// What the /farm descend run log says (src/utils/farm/descentLog.js, data/descentLog.jsonl): where runs end, what kills them, which affixes, bosses and items
 // matter. Never touches Discord or the live data apart from reading the log.
 // node tools/descend-stats.js [--hero=Haze] [--asc=3] [--bal=<era>|all] [--min=8]
 // Default era: the newest one in the log (`bal` changes whenever TUNE, ASC, BOSS, RIVAL or TIER_WEIGHTS do). --min: the fewest fights a row needs to be listed.

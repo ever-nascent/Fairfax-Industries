@@ -120,15 +120,21 @@ function prune(bracket) {
   }
 }
 
-// Sets (or corrects) a match's result. Returns { ok, cleared } or { ok: false, reason: 'noMatch' | 'notReady' | 'notInMatch' }.
+// Sets (or corrects) a match's result. Returns { ok, cleared, moved } or { ok: false, reason: 'noMatch' | 'notReady' | 'notInMatch' }.
+// moved: later matches that were ready and now have a different team in them, or are waiting again. Their reported result, ping and Check-In belonged to the old teams, so they go.
 function setResult(bracket, id, winner, score = null) {
-  const now = resolve(bracket)[id];
+  const before = resolve(bracket);
+  const now = before[id];
   if (!now) return { ok: false, reason: 'noMatch' };
   if (now.state !== 'ready' && now.state !== 'done') return { ok: false, reason: 'notReady' };
   if (winner !== now.a && winner !== now.b) return { ok: false, reason: 'notInMatch' };
   Object.assign(bracket.matches[id], { winner, score });
   delete bracket.matches[id].report;
-  return { ok: true, cleared: prune(bracket) };
+  const cleared = prune(bracket);
+  const after = resolve(bracket);
+  const moved = bracket.order.filter((x) => x !== id && before[x].state === 'ready' && (after[x].state !== 'ready' || before[x].a !== after[x].a || before[x].b !== after[x].b));
+  for (const x of moved) for (const key of ['report', 'checkedIn', 'pinged', 'flagged']) delete bracket.matches[x][key];
+  return { ok: true, cleared, moved };
 }
 
 const finalId = (bracket) => (bracket.format === 'double' ? 'GF' : bracket.order.at(-1));
@@ -178,6 +184,9 @@ function standings(bracket) {
   return result;
 }
 
+// The teams knocked out of an elimination bracket so far. Nobody is knocked out of a Round Robin.
+const knockedOut = (bracket) => new Set(bracket.format === 'robin' ? [] : standings(bracket).filter((group) => group.place > 1).flatMap((group) => group.teams));
+
 // "Round 2", "Semifinal", "Final", "Upper Round 1", "Lower Round 3", "Grand Final".
 function roundName(bracket, match) {
   if (match.bracket === 'GF') return 'Grand Final';
@@ -188,4 +197,4 @@ function roundName(bracket, match) {
   return match.bracket === 'W' ? `Upper ${name}` : name;
 }
 
-module.exports = { seedOrder, build, resolve, prune, setResult, complete, table, standings, roundName, finalId };
+module.exports = { seedOrder, build, resolve, prune, setResult, complete, table, standings, knockedOut, roundName, finalId };

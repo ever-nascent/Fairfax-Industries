@@ -1,4 +1,4 @@
-// View Enemy Build: before a fight, in Hero Farming and /descend, a private message with what the enemy fights with.
+// View Enemy Build: before a fight, in Hero Farming and /farm descend, a private message with what the enemy fights with.
 // Camps, bosses, lane enemies and Descend's enemies: health, damage, resists, range, and every blast, crowd control and special with its timing,
 // then what answers it. A rival hero: its drawn hero card (level, ability tiers, items, stats) like the member's own Build screen.
 const { AttachmentBuilder } = require('discord.js');
@@ -11,8 +11,8 @@ const { fmt, titleCase } = require('../format');
 
 const COLOR = 0xc0504d;
 const EFFECT = { stunned: 'Stun', silenced: 'Silence', grappled: 'Grapple', disarmed: 'Disarm', slept: 'Sleep', cursed: 'Curse' };
-const EFFECT_TEXT = { disarmed: ' (no shooting)', slept: ' (no actions until hit)', cursed: ' (no actions)' };
-const BLAST_EFFECT = { curse: 'a curse (no actions)', stun: 'a stun', silence: 'a silence', sleep: 'a sleep' };
+const EFFECT_TEXT = { disarmed: ', no shooting', slept: ', no actions until hit', cursed: ', no actions' };
+const BLAST_EFFECT = { curse: 'a curse, no actions', stun: 'a stun', silence: 'a silence', sleep: 'a sleep' };
 const DAMAGE = { spirit: 'spirit', melee: 'melee', mixed: 'half weapon, half spirit' };
 const num = (n) => +n.toFixed(1);
 const cap = (text) => text[0].toUpperCase() + text.slice(1);

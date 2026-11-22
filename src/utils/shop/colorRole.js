@@ -34,7 +34,7 @@ function colorModal(userId, role) {
   };
   return new ModalBuilder().setCustomId(`${MODAL_ID}:${userId}`).setTitle(role ? 'Recolor Your Role' : 'Make Your Color Role').addComponents(
     field('name', 'Role Name', 'The Don', role?.name ?? '', NAME_MAX),
-    field('color', 'Color (Hex)', '#e39a3b', role ? `#${role.color.toString(16).padStart(6, '0')}` : '', 7),
+    field('color', 'Color as a Hex Code', '#e39a3b', role ? `#${role.color.toString(16).padStart(6, '0')}` : '', 7),
   );
 }
 
