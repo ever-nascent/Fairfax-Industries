@@ -617,7 +617,7 @@ async function runCard(descent) {
         ?? [], fragile: descentLogic.fragileOf(descent), tempered: descent.tempered
         ?? {}, replicas: descent.replicas ?? [], corrupted: descentLogic
           .corruptedOf(descent)
-          .map((item) => item.name), rebirth: descent.rebirth ?? 0,
+          .map((fusedItem) => fusedItem.name), rebirth: descent.rebirth ?? 0,
     counter: {
       top: `FLOOR ${Math.min(descentLogic.floorOf(descent.room), descentLogic.FLOORS)}`,
       amount: `${descent.room - 1}`,

@@ -39,7 +39,7 @@ const itemByName = (name) => ITEMS.find((index) => index.Name.toLowerCase() === 
 // headshot item (VELOCITY.headshot a %, at most VELOCITY.headshotMax). The fights have no bullet travel time,
 // so this is what velocity does.
 // the wiki writes distances "7m"
-const num = (amount) => (typeof amount === 'number' ? amount : parseFloat(amount) || 0);
+const numberOf = (amount) => (typeof amount === 'number' ? amount : parseFloat(amount) || 0);
 const ITEM_PRECISION = { 'Long Range': 5, 'Lucky Shot': 5 }; // no bullet velocity; chosen defaults
 // a set amount (none from velocity on top); Infinite Rounds 25, a legendary beats every headshot item
 const ITEM_HEADSHOT = {
@@ -51,7 +51,7 @@ const ITEM_HEADSHOT = {
   'Infinite Rounds': 25,
 };
 const VELOCITY = { precision: 1 / 6, headshot: 1 / 20, headshotMax: 4 }; // placeholders
-const velocityOf = (card) => num(Object
+const velocityOf = (card) => numberOf(Object
   .values(card)
   .filter((infoCard) => infoCard?.Type)
   .flatMap((infoCard) => [...(infoCard.Main ?? []), ...(infoCard.Alt ?? [])])
@@ -175,9 +175,9 @@ function effectValue(card, key) {
     .map((infoKey) => card[infoKey])) {
     if (infoCard.Type === 'Innate') continue;
     const hit = [...infoCard.Main, ...infoCard.Alt].find((entry) => entry.Key === key);
-    if (hit) return num(hit.Value);
+    if (hit) return numberOf(hit.Value);
   }
-  return num(card.Other?.[key]?.Value);
+  return numberOf(card.Other?.[key]?.Value);
 }
 
 // The innate stat lines of an item card: [[key, value],...].
@@ -211,15 +211,15 @@ function upgradedCard(card, field) {
   const cardCopy = structuredClone(card);
   const infos = Object.keys(cardCopy).filter((key) => key.startsWith('Info')).map((key) => cardCopy[key]);
   for (const [key, delta] of Object.entries(card[field])) {
-    const change = num(delta);
+    const change = numberOf(delta);
     let found = false;
     for (const entry of infos
       .flatMap((infoCard) => [...infoCard.Main, ...infoCard.Alt])
       .concat(Object.values(cardCopy.Other ?? {}))) {
       if (entry.Key !== key) continue;
       entry.Value = typeof entry.Value === 'number' || entry.Value == null
-        ? num(entry.Value) + change
-        : `${num(entry.Value) + change}m`;
+        ? numberOf(entry.Value) + change
+        : `${numberOf(entry.Value) + change}m`;
       found = true;
     }
     if (found) continue;
@@ -230,7 +230,7 @@ function upgradedCard(card, field) {
           ?? infos.find((candidate) => candidate.Type !== 'Innate' && candidate.Cooldown);
       if (infoCard) { infoCard.Cooldown = Math.max(0.1, infoCard.Cooldown + change); continue; }
       if (cardCopy.Other?.AbilityCooldown) {
-        cardCopy.Other.AbilityCooldown.Value = num(cardCopy.Other.AbilityCooldown.Value) + change;
+        cardCopy.Other.AbilityCooldown.Value = numberOf(cardCopy.Other.AbilityCooldown.Value) + change;
         continue;
       }
     }

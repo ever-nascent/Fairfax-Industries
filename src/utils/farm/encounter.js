@@ -59,7 +59,7 @@ function rivalKit(kit, rng = Math.random, hero = null) {
   const enhanced = [];
   for (let itemName = Math.min((kit.enhanced
     ?? []).length, items.length); itemName > 0; itemName--) enhanced.push(pickRandom(
-    items.filter((index) => !enhanced.includes(index)),
+    items.filter((candidate) => !enhanced.includes(candidate)),
     rnd,
   ));
   return {

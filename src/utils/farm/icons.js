@@ -41,7 +41,7 @@ const statusWord = (text) =>
 // The stacks an ability or item holds right now (a number on it: `stacks`, Glass Cannon's `kills`, an
 // ability's kill count), or 0.
 const stacksOf = (progress) =>
-  [progress.stacks, progress.kills].find((value) => typeof value === 'number' && value > 0) ?? 0;
+  [progress.stacks, progress.kills].find((candidate) => typeof candidate === 'number' && candidate > 0) ?? 0;
 
 // An item's state in a fight: the time left on its cooldown (an active's, or a passive proc's), else "Active"
 // for an active item that is
