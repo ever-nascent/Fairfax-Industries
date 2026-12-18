@@ -16,7 +16,8 @@ const DEFAULT_PING_MINUTES = 30; // how long before a match both teams are pinge
 const MAX_NAME = 60;
 const SIGNUP_ID = 'tournament_signup'; // custom id: tournament_signup:<tournament id>
 
-const settings = () => getStore('tournamentSettings'); // server id -> { organizerRoles: [role id], verifiedRole: role id | null }
+// server id -> { organizerRoles: [role id], verifiedRole: role id | null, captainRole: role id | null }
+const settings = () => getStore('tournamentSettings');
 const tournaments = () => getStore('tournaments'); // tournament id -> the tournament (it carries its guildId)
 
 // ---------- organizers ----------
@@ -36,6 +37,16 @@ async function setOrganizerRole(guildId, roleId, on) {
 const verifiedRole = async (guildId) => (await settings().get(guildId))?.verifiedRole ?? null;
 const setVerifiedRole = (guildId, roleId) => settings().update(guildId, (current) => ({ ...current, verifiedRole: roleId }));
 
+// The Captain Role: the Captain of every team in a running tournament on this server holds it. Null = off.
+// `syncCaptainRole` is what gives and takes it.
+const captainRole = async (guildId) => (await settings().get(guildId))?.captainRole ?? null;
+const setCaptainRole = (guildId, roleId) => settings().update(
+  guildId,
+  (current) => ({ ...current, captainRole: roleId }),
+);
+
+// What a member who is not an organizer is told when they press an organizer's button.
+const ORGANIZERS_ONLY = 'Only tournament organizers can answer this.';
 // May this member run tournaments? An organizer role, or Manage Server.
 async function isOrganizer(interaction) {
   if (interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return true;
@@ -142,6 +153,7 @@ function signupView(t, now = Date.now()) {
 
 // ---------- teams (step 2) ----------
 // A team: { id, name, captainId, roleId, textId, voiceId, createdAt, members: { userId: { sub, status, at } }, invites: { userId: { sub, at, messageId } } }.
+// coCaptainId is there only while the Captain has picked a Co-Captain. It is always a member who is not the Captain.
 // status is 'pending' until staff approve the player's verification (step 3), or the player has the Verified Role. Everyone gets the team role on joining.
 
 const MAX_TEAM_NAME = 32;
@@ -159,16 +171,46 @@ const teamsInOrder = (t) => Object.values(t.teams).sort((a, b) => a.createdAt - 
 const waitingPlace = (t, teamId) => Math.max(0, teamsInOrder(t).findIndex((team) => team.id === teamId) - t.teamCap + 1);
 const count = (team, sub) => [...Object.values(team.members), ...Object.values(team.invites)].filter((m) => Boolean(m.sub) === sub).length;
 
-// Runs fn(tournament) inside the store's lock and saves the tournament only when fn returns { ok: true }. Returns fn's result.
-async function change(id, fn) {
-  let result = { ok: false, reason: 'gone' };
-  await tournaments().update(id, (t) => {
-    if (!t || t.endedAt) return t;
-    const copy = structuredClone(t);
-    result = fn(copy);
-    return result.ok ? copy : t;
+// Whether the member leads the team: its Captain or its Co-Captain.
+// A Co-Captain can invite, Check In, report a win, answer a report and scrim. Everything else is the Captain's.
+const isTeamLeader = (team, userId) => team.captainId === userId || team.coCaptainId === userId;
+// The Captain and the Co-Captain as mentions, to ping whoever can answer for the team.
+const leaderMentions = (team) => [team.captainId, team.coCaptainId]
+  .filter(Boolean)
+  .map((leaderId) => `<@${leaderId}>`)
+  .join(' ');
+
+// What the Captain or organizer who picked a Co-Captain is told. `replacedId` is the Co-Captain before, or null.
+function coCaptainPickedText(team, pickedId, replacedId) {
+  const replacedText = replacedId ? ` <@${replacedId}> is no longer the Co-Captain.` : '';
+  return `<@${pickedId}> is the Co-Captain of **${team.name}** now.${replacedText}`;
+}
+// What the Captain or organizer who removed the Co-Captain is told.
+const coCaptainRemovedText = (team, removedId) => (
+  `<@${removedId}> is no longer the Co-Captain of **${team.name}**. <@${removedId}> is still on the team.`
+);
+
+// Forgets a team's Co-Captain once they are off the team or have become its Captain.
+function dropStaleCoCaptain(team) {
+  const { coCaptainId } = team;
+  if (!coCaptainId) return;
+  if (team.members[coCaptainId] && coCaptainId !== team.captainId) return;
+  delete team.coCaptainId;
+}
+
+// Runs applyChange(tournament) inside the store's lock and saves the tournament only when it returns { ok: true }.
+// Returns what applyChange returned. Every saved change also forgets Co-Captains who left their team.
+async function change(id, applyChange) {
+  let outcome = { ok: false, reason: 'gone' };
+  await tournaments().update(id, (savedTournament) => {
+    if (!savedTournament || savedTournament.endedAt) return savedTournament;
+    const tournamentCopy = structuredClone(savedTournament);
+    outcome = applyChange(tournamentCopy);
+    if (!outcome.ok) return savedTournament;
+    Object.values(tournamentCopy.teams).forEach(dropStaleCoCaptain);
+    return tournamentCopy;
   });
-  return result;
+  return outcome;
 }
 const no = (reason) => ({ ok: false, reason });
 
@@ -182,6 +224,7 @@ const TEAM_WHY_NOT = {
   teamTaken: 'A team with that name is already signed up.',
   roleTaken: 'That role is already a team in this tournament.',
   notCaptain: "Only the team's Captain can do that.",
+  notLeader: "Only the team's Captain or Co-Captain can do that.",
   noTeam: 'That team is gone.',
   invited: 'They already have an invite from your team.',
   full: 'Your team has no Player spot left.',
@@ -191,6 +234,7 @@ const TEAM_WHY_NOT = {
   notOnTeam: 'They are not on your team.',
   started: 'The tournament has started, so the team stays in the bracket. Ask an organizer.',
   captain: 'You are the Captain. Hand the team over with `/team transfer` or end it with `/team disband`.',
+  noCoCaptain: 'Your team has no Co-Captain.',
   sameName: 'That is already your team name.',
   noRename: 'This rename request is gone. The Captain may have sent a newer one.',
   channelPerms: "I can't post in that channel. Give me View Channel and Send Messages there, or pick another one.",
@@ -262,11 +306,11 @@ const answerRename = (id, teamId, approve) => change(id, (t) => {
   return { ok: true, t, team, from, to };
 });
 
-// The Captain invites a member as a Player or a Substitute.
+// The Captain or the Co-Captain invites a member as a Player or a Substitute.
 const invite = (id, teamId, byId, userId, sub, now = Date.now()) => change(id, (t) => {
   const team = t.teams[teamId];
   if (!team) return no('noTeam');
-  if (team.captainId !== byId) return no('notCaptain');
+  if (!isTeamLeader(team, byId)) return no('notLeader');
   if (isClosed(t, now)) return no('locked');
   if (teamOf(t, userId)) return no('onTeam');
   if (team.invites[userId]) return no('invited');
@@ -310,15 +354,45 @@ const leaveTeam = (id, userId) => change(id, (t) => {
   return { ok: true, team };
 });
 
-// The Captain hands the team to another member of it.
-const transferTeam = (id, teamId, byId, userId) => change(id, (t) => {
-  const team = t.teams[teamId];
+// The Captain hands the team to another member of it. An organizer does the same with byId null, whoever the
+// Captain is. The old Captain stays on the team as a player and is returned as `oldCaptainId`.
+const transferTeam = (id, teamId, byId, userId) => change(id, (tournament) => {
+  const team = tournament.teams[teamId];
   if (!team) return no('noTeam');
-  if (team.captainId !== byId) return no('notCaptain');
+  if (byId && team.captainId !== byId) return no('notCaptain');
   if (userId === byId) return no('self');
+  if (userId === team.captainId) return no('alreadyCaptain');
   if (!team.members[userId]) return no('notOnTeam');
+  const oldCaptainId = team.captainId;
   team.captainId = userId;
-  return { ok: true, team };
+  return { ok: true, team, oldCaptainId };
+});
+
+// The Captain makes a member of the team its Co-Captain. An organizer does the same with byId null.
+// A team has one, so the member takes over from `replacedId`, the Co-Captain before them, or null.
+const setCoCaptain = (id, teamId, byId, userId) => change(id, (tournament) => {
+  const team = tournament.teams[teamId];
+  if (!team) return no('noTeam');
+  if (byId && team.captainId !== byId) return no('notCaptain');
+  if (userId === byId) return no('self');
+  if (userId === team.captainId) return no('alreadyCaptain');
+  if (!team.members[userId]) return no('notOnTeam');
+  if (team.coCaptainId === userId) return no('alreadyCoCaptain');
+  const replacedId = team.coCaptainId ?? null;
+  team.coCaptainId = userId;
+  return { ok: true, team, replacedId };
+});
+
+// The Captain takes the Co-Captain's place away. An organizer does the same with byId null.
+// They stay on the team as a player and are returned as `removedId`.
+const clearCoCaptain = (id, teamId, byId) => change(id, (tournament) => {
+  const team = tournament.teams[teamId];
+  if (!team) return no('noTeam');
+  if (byId && team.captainId !== byId) return no('notCaptain');
+  if (!team.coCaptainId) return no('noCoCaptain');
+  const removedId = team.coCaptainId;
+  delete team.coCaptainId;
+  return { ok: true, team, removedId };
 });
 
 // The team that moves off the waiting list if `teamId` goes, or null.
@@ -335,7 +409,16 @@ const disbandTeam = (id, teamId, byId = null) => change(id, (t) => {
   return { ok: true, team, promoted };
 });
 
-// Takes a member off their team in `t` (they left the server, or staff denied them). A Captain's team goes to its longest-standing member,
+// Who takes over a team whose Captain is gone: its Co-Captain, else the member who has been on it the longest.
+// Undefined when nobody is left on the team.
+function nextCaptainId(team) {
+  if (team.members[team.coCaptainId]) return team.coCaptainId;
+  const [longestStanding] = Object.entries(team.members)
+    .sort(([, leftMember], [, rightMember]) => leftMember.at - rightMember.at);
+  return longestStanding?.[0];
+}
+
+// Takes a member off their team in `t` (they left the server, or staff denied them). A Captain's team goes to its Co-Captain, else its longest-standing member,
 // or is disbanded if they were alone; once the bracket is made the team is never deleted. Returns { ok, t, team, disbanded, promoted, newCaptainId } (ok: something changed).
 function dropFromTeam(t, userId) {
   const out = { ok: false, t };
@@ -345,8 +428,8 @@ function dropFromTeam(t, userId) {
   Object.assign(out, { ok: true, team });
   delete team.members[userId];
   if (team.captainId !== userId) return out;
-  const [heir] = Object.entries(team.members).sort((a, b) => a[1].at - b[1].at);
-  if (heir) { team.captainId = heir[0]; out.newCaptainId = heir[0]; return out; }
+  const heirId = nextCaptainId(team);
+  if (heirId) { team.captainId = heirId; out.newCaptainId = heirId; return out; }
   if (t.bracket) return out;
   out.promoted = nextUp(t, team.id);
   out.disbanded = true;
@@ -405,6 +488,7 @@ async function makeTeamSpaces(guild, t, team) {
     }
     await guild.members.addRole({ user: team.captainId, role: role.id, reason: 'Team Captain' });
     await editTeam(t.id, team.id, (saved) => Object.assign(saved, ids));
+    await syncCaptainRole(guild, [team.captainId]);
     return Object.assign(team, ids);
   } catch (error) {
     for (const thing of made) await thing.delete('Team sign-up failed').catch(() => null);
@@ -428,6 +512,49 @@ async function removeTeamSpaces(guild, t, team) {
 
 const takeRole = async (guild, team, userId) => (team.roleId ? guild.members.removeRole({ user: userId, role: team.roleId, reason: 'Left the team' }).catch(() => null) : null);
 const giveRole = async (guild, team, userId) => (team.roleId ? guild.members.addRole({ user: userId, role: team.roleId, reason: 'Joined the team' }).catch((e) => console.error('[tournament] Role add failed:', e.message)) : null);
+
+// The members who are the Captain of a team in a running tournament on this server.
+// A Captain who came off a team that stays in the bracket with nobody on it is not one of them.
+async function captainIdsOf(guildId) {
+  return (await running(guildId))
+    .flatMap((tournament) => Object.values(tournament.teams))
+    .filter((team) => team.members[team.captainId])
+    .map((team) => team.captainId);
+}
+
+const CAPTAIN_ROLE_REASON = 'Tournament Captain Role';
+const takeCaptainRole = (guild, roleId, memberId) => guild.members
+  .removeRole({ user: memberId, role: roleId, reason: CAPTAIN_ROLE_REASON })
+  .catch(() => null);
+const giveCaptainRole = (guild, roleId, memberId) => guild.members
+  .addRole({ user: memberId, role: roleId, reason: CAPTAIN_ROLE_REASON })
+  .catch((error) => console.error('[tournament] Captain Role add failed:', error.message));
+
+// Makes the Captain Role match who is a Captain. Each of `memberIds` gets the role when they are the Captain
+// of a team in a running tournament here, and loses it when they are not. Call it after the change is saved.
+// Does nothing while the server has no Captain Role.
+async function syncCaptainRole(guild, memberIds) {
+  const roleId = await captainRole(guild.id);
+  if (!roleId) return;
+  const captainIds = new Set(await captainIdsOf(guild.id));
+  for (const memberId of memberIds) {
+    if (captainIds.has(memberId)) await giveCaptainRole(guild, roleId, memberId);
+    else await takeCaptainRole(guild, roleId, memberId);
+  }
+}
+
+// Saves the Captain Role, or turns it off with null. The Captains of running tournaments lose the old role
+// and get the new one. Returns how many Captains there are.
+async function changeCaptainRole(guild, roleId) {
+  const oldRoleId = await captainRole(guild.id);
+  const captainIds = await captainIdsOf(guild.id);
+  if (oldRoleId && oldRoleId !== roleId) {
+    for (const captainId of captainIds) await takeCaptainRole(guild, oldRoleId, captainId);
+  }
+  await setCaptainRole(guild.id, roleId);
+  await syncCaptainRole(guild, captainIds);
+  return captainIds.length;
+}
 
 // Renames the team's role and channels after an approved rename. An imported team's role and channels belonged to the server first: they keep their names.
 async function renameTeamSpaces(guild, team) {
@@ -517,9 +644,11 @@ async function moveChannels(guild, id, { signupChannelId, reviewChannelId }) {
   return result;
 }
 
-// Everything after a team was removed from the data: its spaces, the embed, and the team that moved up.
+// Everything after a team was removed from the data: its spaces, its Captain's Captain Role, the embed,
+// and the team that moved up.
 async function afterDisband(guild, t, team, promoted) {
   await removeTeamSpaces(guild, t, team);
+  await syncCaptainRole(guild, [team.captainId]);
   await refreshSignup(guild, t.id);
   if (promoted) await note(guild, t.id, promoted.id, `A team dropped out. **${promoted.name}** is off the waiting list and in **${t.name}**.`);
 }
@@ -550,10 +679,22 @@ function inviteView(t, team, userId, sub) {
   };
 }
 
+// The roster tag of a team's Captain and Co-Captain. Empty for everyone else.
+function leaderTag(team, userId) {
+  if (userId === team.captainId) return ', Captain';
+  if (userId === team.coCaptainId) return ', Co-Captain';
+  return '';
+}
+// The roster tag of a member who is not verified yet. Empty once an organizer approved them.
+function verificationTag(member) {
+  if (member.status === 'approved') return '';
+  return member.verification ? ', in review' : ', not verified yet';
+}
+
 // The roster: an embed.
 function rosterView(t, team) {
-  const line = (id, m) => `<@${id}>${id === team.captainId ? ', Captain' : ''}${m.status === 'approved' ? '' : m.verification ? ', in review' : ', not verified yet'}`;
-  const of = (sub) => Object.entries(team.members).filter(([, m]) => Boolean(m.sub) === sub).map(([id, m]) => line(id, m));
+  const rosterLine = (userId, member) => `<@${userId}>${leaderTag(team, userId)}${verificationTag(member)}`;
+  const of = (sub) => Object.entries(team.members).filter(([, m]) => Boolean(m.sub) === sub).map(([id, m]) => rosterLine(id, m));
   const invited = Object.entries(team.invites).map(([id, m]) => `<@${id}>, ${m.sub ? 'Substitute' : 'Player'}`);
   const place = waitingPlace(t, team.id);
   const embed = new EmbedBuilder().setColor(BRAND_COLOR).setTitle(team.name).setDescription(place ? `**${t.name}**\nWaiting List: **#${place}**` : `**${t.name}**`)
@@ -643,6 +784,10 @@ module.exports = {
   setOrganizerRole,
   verifiedRole,
   setVerifiedRole,
+  captainRole,
+  changeCaptainRole,
+  syncCaptainRole,
+  ORGANIZERS_ONLY,
   isOrganizer,
   parseTime,
   createTournament,
@@ -674,6 +819,12 @@ module.exports = {
   removeMember,
   leaveTeam,
   transferTeam,
+  setCoCaptain,
+  clearCoCaptain,
+  isTeamLeader,
+  leaderMentions,
+  coCaptainPickedText,
+  coCaptainRemovedText,
   disbandTeam,
   memberLeft,
   change,

@@ -2,13 +2,13 @@
  "npcs": {
   "neutral_trooper_weak": {
    "AttackRangeTarget": 2.54,
-   "GoldReward": 45,
-   "GoldRewardBonusPercentPerMinute": 1.08,
+   "GoldReward": 43,
+   "GoldRewardBonusPercentPerMinute": 1.5,
    "InitialSpawnDelay": 120,
    "IntrinsicModifiers": [
     {
-     "BULLET_DAMAGE_REDUCTION_PERCENT": 50,
-     "ABILITY_DAMAGE_REDUCTION_PERCENT": 45
+     "BULLET_ARMOR_DAMAGE_RESIST": 55,
+     "TECH_RESIST": 55
     }
    ],
    "LocUnitName": "#neutral_trash_1",
@@ -79,13 +79,13 @@
    "AbilityChance01": 0.1,
    "AbilityChance02": 0.05,
    "AttackRangeTarget": 10.16,
-   "GoldReward": 75,
-   "GoldRewardBonusPercentPerMinute": 1.08,
+   "GoldReward": 85,
+   "GoldRewardBonusPercentPerMinute": 1.5,
    "InitialSpawnDelay": 300,
    "IntrinsicModifiers": [
     {
-     "BULLET_DAMAGE_REDUCTION_PERCENT": 50,
-     "ABILITY_DAMAGE_REDUCTION_PERCENT": 45
+     "BULLET_ARMOR_DAMAGE_RESIST": 55,
+     "TECH_RESIST": 55
     }
    ],
    "LocUnitName": "#neutral_trash_2",
@@ -113,7 +113,7 @@
    "SleepModifier": {
     "EnabledStateMask": "MODIFIER_STATE_IGNORED_BY_NPC_TARGETING"
    },
-   "SpawnInterval": 290,
+   "SpawnInterval": 280,
    "SpawnOnGround": true,
    "SpawnTetherRadius": 7.62,
    "SquadDistance": 3.81,
@@ -159,13 +159,13 @@
    "AbilityChance02": 0.2,
    "AbilityChance03": 0.1,
    "AttackRangeTarget": 15.24,
-   "GoldReward": 199,
-   "GoldRewardBonusPercentPerMinute": 1.08,
+   "GoldReward": 189,
+   "GoldRewardBonusPercentPerMinute": 1.5,
    "InitialSpawnDelay": 480,
    "IntrinsicModifiers": [
     {
-     "BULLET_DAMAGE_REDUCTION_PERCENT": 60,
-     "ABILITY_DAMAGE_REDUCTION_PERCENT": 55
+     "BULLET_ARMOR_DAMAGE_RESIST": 65,
+     "TECH_RESIST": 65
     }
    ],
    "LocUnitName": "#neutral_trash_3",
@@ -193,7 +193,7 @@
    "SleepModifier": {
     "EnabledStateMask": "MODIFIER_STATE_IGNORED_BY_NPC_TARGETING"
    },
-   "SpawnInterval": 335,
+   "SpawnInterval": 320,
    "SpawnOnGround": true,
    "SpawnTetherRadius": 7.62,
    "SquadDistance": 5.08,
@@ -241,7 +241,7 @@
    "DyingDuration": 0,
    "FixedMeleeDamage": true,
    "GoldReward": 155,
-   "GoldRewardBonusPercentPerMinute": 1.08,
+   "GoldRewardBonusPercentPerMinute": 1.5,
    "InitialSpawnDelay": 480,
    "IntrinsicModifiers": [
     {
@@ -271,6 +271,7 @@
    "OutlineThroughWalls": true,
    "PhysicsImpulseMultiplier": 0,
    "RetaliateDamage": 80,
+   "RetaliateDamageMaxHealthPercent": 1,
    "ShieldReactivateDelay": 2,
    "SightRangeNPCs": 0,
    "SightRangePlayers": 5.08,
@@ -1470,7 +1471,7 @@
       "TackleDurationMax": 1,
       "TackleSpeed": 25.4,
       "TackleRadius": "2.5m",
-      "Damage": 120,
+      "Damage": 156,
       "StunDuration": 0.5,
       "CameraDistance": 3.048
      },
@@ -1511,7 +1512,7 @@
     }
    },
    "DyingDuration": 1.4,
-   "HealthGainPerMinute": 234,
+   "HealthGainPerMinute": 250,
    "InitialSpawnDelay": 0,
    "IntrinsicModifiers": [
     {
@@ -1519,7 +1520,8 @@
      "ABILITY_DAMAGE_REDUCTION_PERCENT": 0,
      "BULLET_ARMOR_DAMAGE_RESIST": 15,
      "STATUS_RESISTANCE": 35,
-     "RESIST_REDUCTION_RESISTANCE": 50
+     "RESIST_REDUCTION_RESISTANCE": 50,
+     "FIRE_RATE_SLOW_RESISTANCE": 50
     },
     {
      "DamageResistancePerSecond": 35,
@@ -1541,11 +1543,11 @@
    "SightRangePlayers": 38.1,
    "SpawnInterval": 420,
    "SpawnOnGround": true,
-   "StartingHealth": 15600,
+   "StartingHealth": 12500,
    "TrackOutOfCombatStatus": false,
    "Weapon": {
     "BulletSpeed": 330.2,
-    "BulletDamage": 20,
+    "BulletDamage": 26,
     "RoundsPerSecond": 5,
     "ClipSize": -1,
     "ReloadTime": 0,
@@ -1566,8 +1568,8 @@
     "HitOnceAcrossAllBullets": false,
     "CanCrit": true,
     "AmmoConsumedPerShot": 1,
-    "DPS": 100,
-    "SustainedDPS": 100
+    "DPS": 130,
+    "SustainedDPS": 130
    }
   },
   "destroyable_building": {
@@ -1691,7 +1693,7 @@
     "DamageResist": 50
    },
    "VSPlayer": {
-    "BaseDPS": 28,
+    "BaseDPS": 30.8,
     "MaxRange": 17.78,
     "DamageResist": -25
    },
@@ -1838,7 +1840,7 @@
     "DamageResist": 50
    },
    "VSPlayer": {
-    "BaseDPS": 28,
+    "BaseDPS": 30.8,
     "MaxRange": 17.78,
     "DamageResist": -25
    },
@@ -1894,9 +1896,9 @@
   "trooper_medic": {
    "AOEHealthPickup": {
     "AOERadius": 35,
-    "PickupRadiusBase": 18.01,
-    "PickupRadiusScaling": 1.499,
-    "PickupRadiusMax": 30,
+    "PickupRadiusBase": 16.75,
+    "PickupRadiusScaling": 1.394,
+    "PickupRadiusMax": 27.9,
     "PickupRadiusStartMinute": 10,
     "MissingPctRegen": 13,
     "RegenFixed": 150,
@@ -2007,7 +2009,7 @@
     "DamageResist": 50
    },
    "VSPlayer": {
-    "BaseDPS": 28,
+    "BaseDPS": 30.8,
     "MaxRange": 17.78,
     "DamageResist": -25
    },
@@ -2063,7 +2065,7 @@
  },
  "objectives": {
   "GoldPerOrb": 0,
-  "NearPlayerSplitPct": 25,
+  "NearPlayerSplitPct": 40,
   "Tier1GoldKill": 1375,
   "Tier1GoldOrbs": 0,
   "Tier2GoldKill": 3675,
@@ -2073,6 +2075,9 @@
   "ShrinesGoldKill": 2000,
   "ShrinesGoldOrbs": 0,
   "PatronPhase1GoldKill": 0,
-  "PatronPhase1GoldOrbs": 0
+  "PatronPhase1GoldOrbs": 0,
+  "TrooperObjectiveDamageBonusStartTime": 600,
+  "TrooperObjectiveDamageBonusEndTime": 1800,
+  "TrooperObjectiveDamageBonusMaxPct": 25
  }
 }

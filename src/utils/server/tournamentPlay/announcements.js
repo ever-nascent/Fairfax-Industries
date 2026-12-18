@@ -81,11 +81,12 @@ async function sendAnnouncement(guild, t, embed) {
 }
 // ---------- step 6: scrims ----------
 
-// A Captain sets a scrim up: against `otherId`, or open to any team (otherId null). Returns { ok, t, scrim, team }.
+// A Captain or Co-Captain sets a scrim up: against `otherId`, or open to any team (otherId null).
+// Returns { ok, t, scrim, team }.
 const scrimNew = (id, byId, otherId, time, now = Date.now()) => T.change(id, (t) => {
   const team = T.teamOf(t, byId);
   if (!team) return T.no('notOnTeam');
-  if (team.captainId !== byId) return T.no('notCaptain');
+  if (!T.isTeamLeader(team, byId)) return T.no('notLeader');
   if (otherId && !t.teams[otherId]) return T.no('noTeam');
   if (otherId === team.id) return T.no('sameTeam');
   if (otherId && t.bracket && B.knockedOut(t.bracket).has(otherId)) return T.no('teamOut');
@@ -104,16 +105,16 @@ function scrimView(t, scrim) {
   const text = scrim.open
     ? `**${teamName(t, scrim.a)}** is looking for a scrim in **${t.name}**.\n${stamp(scrim.time)}\nA Captain of another team can press **Accept**.`
     : `**${teamName(t, scrim.a)}** challenges **${teamName(t, scrim.b)}** to a scrim.\n${stamp(scrim.time)}`;
-  return { content: scrim.open ? '' : `<@${t.teams[scrim.b].captainId}>`, embeds: [replyEmbed(text)], components: [new ActionRowBuilder().addComponents(buttons)] };
+  return { content: scrim.open ? '' : T.leaderMentions(t.teams[scrim.b]), embeds: [replyEmbed(text)], components: [new ActionRowBuilder().addComponents(buttons)] };
 }
-// A Captain presses Accept or Decline on a scrim. Returns { ok, t, scrim, accepted }.
+// A Captain or Co-Captain presses Accept or Decline on a scrim. Returns { ok, t, scrim, accepted }.
 const scrimAnswer = (id, scrimId, byId, accept, now = Date.now()) => T.change(id, (t) => {
   const scrim = t.scrims?.[scrimId];
   if (!scrim || scrim.accepted || scrim.time <= now) return T.no('noScrim');
   const team = T.teamOf(t, byId);
-  if (!team || team.captainId !== byId) return T.no('notCaptain');
+  if (!team || !T.isTeamLeader(team, byId)) return T.no('notLeader');
   if (team.id === scrim.a) return T.no('ownScrim');
-  if (scrim.b && scrim.b !== team.id) return T.no('notCaptain');
+  if (scrim.b && scrim.b !== team.id) return T.no('notLeader');
   if (!accept) { delete t.scrims[scrimId]; return { ok: true, t, scrim, accepted: false }; }
   Object.assign(scrim, { b: team.id, accepted: true });
   return { ok: true, t, scrim, accepted: true };

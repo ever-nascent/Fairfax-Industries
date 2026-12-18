@@ -3,12 +3,13 @@
 const tournaments = require('../utils/server/tournaments');
 
 // Acts on one team the member left. A disbanded team is wound up. Any other team hears who left,
-// and when it was the Captain, the new Captain gets the team role first.
+// and when it was the Captain, the new Captain gets the team role and the Captain Role first.
 async function handleTeamLeft(member, { t: tournament, team, disbanded, promoted, newCaptainId }) {
   if (disbanded) return tournaments.afterDisband(member.guild, tournament, team, promoted);
   const tellTeam = (text) => tournaments.note(member.guild, tournament.id, team.id, text);
   if (!newCaptainId) return tellTeam(`<@${member.id}> left the server and is off the team.`);
   await tournaments.giveRole(member.guild, team, newCaptainId);
+  await tournaments.syncCaptainRole(member.guild, [newCaptainId]);
   await tellTeam(`The Captain left the server. <@${newCaptainId}> is the Captain of **${team.name}** now.`);
 }
 

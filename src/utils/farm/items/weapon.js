@@ -120,7 +120,7 @@ define('Glass Cannon', {
   dynamicMods() { return this.kills ? { fireRate: this.kills * this.pct('FireRatePerKill') } : null; },
   stackText() {
     return this.kills
-      ? `${this.kills} / ${this.value('MaxStacks')} kills: +${+(this.kills * this.value('FireRatePerKill')).toFixed(1)}% Fire Rate`
+      ? `${this.kills} / ${this.value('MaxStacks')} Kills: +${+(this.kills * this.value('FireRatePerKill')).toFixed(1)}% Fire Rate`
       : null;
   },
 });

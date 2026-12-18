@@ -182,7 +182,7 @@ test('invites: Captain only, spots counted with open invites, Accept / Decline, 
   const { team } = await T.addTeam(t.id, { name: 'Alpha', captainId: 'c1' }, NOW);
   const other = (await T.addTeam(t.id, { name: 'Bravo', captainId: 'c2' }, NOW + 1)).team;
   const inv = async (by, user, sub, now = NOW) => { const r = await T.invite(t.id, team.id, by, user, sub, now); return r.ok || r.reason; };
-  assert.strictEqual(await inv('p1', 'p2', false), 'notCaptain');
+  assert.strictEqual(await inv('p1', 'p2', false), 'notLeader');
   assert.strictEqual(await inv('c1', 'c2', false), 'onTeam');
   assert.strictEqual(await inv('c1', 'p1', false, LATER), 'locked');
   assert.strictEqual(await inv('c1', 'p1', false), true);
@@ -228,6 +228,111 @@ test('remove, leave, transfer; a member who leaves the server', async () => {
   assert.strictEqual(last[0].disbanded, true);
   assert.deepStrictEqual((await T.getTournament(t.id)).teams, {});
   assert.deepStrictEqual(await T.memberLeft(t.guildId, 'p1'), []);
+});
+
+test('Co-Captain: the Captain picks one; they invite and scrim but nothing else; they inherit the team; an organizer forces a Captain', async () => {
+  const P = require('../src/utils/server/tournamentPlay');
+  const t = await fresh({ teamSize: 4 });
+  const { team } = await T.addTeam(t.id, { name: 'Alpha', captainId: 'c1' }, NOW);
+  for (const [joinOrder, playerId] of ['p1', 'p2'].entries()) {
+    await T.invite(t.id, team.id, 'c1', playerId, false, NOW);
+    await T.answerInvite(t.id, team.id, playerId, true, NOW + 1 + joinOrder);
+  }
+  const saved = async () => (await T.getTournament(t.id)).teams[team.id];
+  const pick = async (by, user) => { const picked = await T.setCoCaptain(t.id, team.id, by, user); return picked.ok ? picked : picked.reason; };
+
+  assert.strictEqual(await pick('p1', 'p2'), 'notCaptain');
+  assert.strictEqual(await pick('c1', 'c1'), 'self');
+  assert.strictEqual(await pick('c1', 'zz'), 'notOnTeam');
+  assert.strictEqual((await T.clearCoCaptain(t.id, team.id, 'c1')).reason, 'noCoCaptain');
+  assert.strictEqual((await pick('c1', 'p1')).replacedId, null);
+  assert.strictEqual(await pick('c1', 'p1'), 'alreadyCoCaptain');
+  assert.strictEqual((await pick('c1', 'p2')).replacedId, 'p1', 'a team has one Co-Captain');
+  assert.strictEqual(T.leaderMentions(await saved()), '<@c1> <@p2>');
+  const playersField = T.rosterView(t, await saved()).toJSON().fields[0].value;
+  assert.strictEqual(playersField, '<@c1>, Captain, not verified yet\n<@p1>, not verified yet\n<@p2>, Co-Captain, not verified yet');
+
+  // What the Co-Captain p2 can do, and what stays the Captain's. p1 is a plain player again.
+  const future = NOW + 3_600_000;
+  assert.strictEqual((await T.invite(t.id, team.id, 'p1', 'p3', false, NOW)).reason, 'notLeader');
+  assert.ok((await T.invite(t.id, team.id, 'p2', 'p3', false, NOW)).ok);
+  assert.strictEqual((await P.scrimNew(t.id, 'p1', null, future, NOW)).reason, 'notLeader');
+  assert.ok((await P.scrimNew(t.id, 'p2', null, future, NOW)).ok);
+  assert.strictEqual((await T.removeMember(t.id, team.id, 'p2', 'p1', NOW)).reason, 'notCaptain');
+  assert.strictEqual((await T.transferTeam(t.id, team.id, 'p2', 'p1')).reason, 'notCaptain');
+  assert.strictEqual((await T.askRename(t.id, team.id, 'p2', 'Omega', NOW)).reason, 'notCaptain');
+  assert.strictEqual((await T.disbandTeam(t.id, team.id, 'p2')).reason, 'notCaptain');
+  assert.strictEqual(await pick('p2', 'p1'), 'notCaptain');
+  assert.strictEqual((await T.clearCoCaptain(t.id, team.id, 'p2')).reason, 'notCaptain');
+
+  // The place is forgotten when the Co-Captain is taken off, leaves, or becomes the Captain.
+  assert.strictEqual((await T.clearCoCaptain(t.id, team.id, 'c1')).removedId, 'p2');
+  await pick('c1', 'p2');
+  await T.removeMember(t.id, team.id, 'c1', 'p2', NOW);
+  assert.strictEqual((await saved()).coCaptainId, undefined, 'removed from the team');
+  await pick('c1', 'p1');
+  await T.leaveTeam(t.id, 'p1');
+  assert.strictEqual((await saved()).coCaptainId, undefined, 'left the team');
+  await P.organizerAdd(t.id, team.id, 'p1', false, NOW + 10);
+  await P.organizerAdd(t.id, team.id, 'p2', false, NOW + 20);
+  await pick('c1', 'p2');
+  const handed = await T.transferTeam(t.id, team.id, 'c1', 'p2');
+  assert.deepStrictEqual([handed.team.captainId, handed.team.coCaptainId, handed.oldCaptainId], ['p2', undefined, 'c1']);
+
+  // An organizer forces a Captain change with no `byId`. The old Captain stays on the team.
+  assert.strictEqual((await T.transferTeam(t.id, team.id, null, 'p2')).reason, 'alreadyCaptain');
+  assert.strictEqual((await T.transferTeam(t.id, team.id, null, 'zz')).reason, 'notOnTeam');
+  const forced = await T.transferTeam(t.id, team.id, null, 'c1');
+  assert.deepStrictEqual([forced.team.captainId, forced.oldCaptainId, Boolean(forced.team.members.p2)], ['c1', 'p2', true]);
+  // An organizer also picks and removes the Co-Captain for a team, with no `byId`.
+  assert.strictEqual((await T.setCoCaptain(t.id, team.id, null, 'c1')).reason, 'alreadyCaptain');
+  assert.strictEqual((await T.setCoCaptain(t.id, team.id, null, 'p1')).team.coCaptainId, 'p1');
+  assert.strictEqual((await T.clearCoCaptain(t.id, team.id, null)).removedId, 'p1');
+
+  // /team co-captain: the Captain picks p1, then p2 in p1's place, then nobody. Each refusal names the member.
+  const guild = { id: t.guildId, log: [], channels: { cache: new Map() } };
+  const coCaptain = async (userId, memberId) => {
+    const used = act(guild, userId, { sub: 'co-captain', options: memberId ? { member: memberId } : {} });
+    await teamCmd.execute(used);
+    return said(used);
+  };
+  assert.strictEqual(await coCaptain('p1', 'p2'), T.TEAM_WHY_NOT.notCaptain);
+  assert.strictEqual(await coCaptain('c1'), T.TEAM_WHY_NOT.noCoCaptain);
+  assert.strictEqual(await coCaptain('c1', 'zz'), '<@zz> is not on your team.');
+  assert.ok((await coCaptain('c1', 'p1')).startsWith('<@p1> is the Co-Captain of **Alpha** now.\n<@p1> can invite'));
+  assert.strictEqual(await coCaptain('c1', 'p1'), '<@p1> is already your Co-Captain.');
+  assert.ok((await coCaptain('c1', 'p2')).startsWith('<@p2> is the Co-Captain of **Alpha** now. <@p1> is no longer the Co-Captain.\n'));
+  assert.deepStrictEqual((await saved()).log.map((logged) => logged.text).slice(-2), ['<@p1> is the Co-Captain now.', '<@p2> is the Co-Captain now.']);
+  assert.strictEqual(await coCaptain('c1'), '<@p2> is no longer the Co-Captain of **Alpha**. <@p2> is still on the team.');
+  assert.strictEqual((await saved()).coCaptainId, undefined);
+
+  // /tournament captain: an organizer makes p1 the Captain. Each refusal names the member and the team.
+  const organizerRuns = async (sub, memberId) => {
+    const used = act(guild, 'org', { sub, options: { team: team.id, ...(memberId ? { member: memberId } : {}) } });
+    used.memberPermissions = new PermissionsBitField([PermissionFlagsBits.ManageGuild]);
+    await command.execute(used);
+    return said(used);
+  };
+  assert.strictEqual(await organizerRuns('captain', 'c1'), '<@c1> is already the Captain of **Alpha**.');
+  assert.strictEqual(await organizerRuns('captain', 'zz'), '<@zz> is not on **Alpha**.');
+  assert.strictEqual(await organizerRuns('captain', 'p1'), '<@p1> is the Captain of **Alpha** now. <@c1> is still on the team.');
+  assert.strictEqual((await saved()).captainId, 'p1');
+  await T.transferTeam(t.id, team.id, null, 'c1');
+
+  // /tournament co-captain: an organizer picks p1, then p2 in p1's place, then nobody.
+  assert.strictEqual(await organizerRuns('co-captain'), '**Alpha** has no Co-Captain.');
+  assert.strictEqual(await organizerRuns('co-captain', 'c1'), '<@c1> is the Captain of **Alpha**.');
+  assert.strictEqual(await organizerRuns('co-captain', 'zz'), '<@zz> is not on **Alpha**.');
+  assert.strictEqual(await organizerRuns('co-captain', 'p1'), '<@p1> is the Co-Captain of **Alpha** now.');
+  assert.strictEqual(await organizerRuns('co-captain', 'p1'), '<@p1> is already the Co-Captain of **Alpha**.');
+  assert.strictEqual(await organizerRuns('co-captain', 'p2'), '<@p2> is the Co-Captain of **Alpha** now. <@p1> is no longer the Co-Captain.');
+  assert.strictEqual(await organizerRuns('co-captain'), '<@p2> is no longer the Co-Captain of **Alpha**. <@p2> is still on the team.');
+  assert.strictEqual((await saved()).coCaptainId, undefined);
+
+  // The Captain leaves the server: the Co-Captain p2 takes over, though p1 has been on the team longer.
+  await pick('c1', 'p2');
+  const [left] = await T.memberLeft(t.guildId, 'c1');
+  assert.deepStrictEqual([left.newCaptainId, left.team.coCaptainId], ['p2', undefined]);
 });
 
 // A stand-in server: remembers the roles and channels made, deleted and given.
@@ -479,4 +584,59 @@ test('/tournament channels: a new sign-up channel gets the embed and open invite
   assert.ok((await T.moveChannels(guild, t.id, { reviewChannelId: oldSign.id })).ok);
   assert.strictEqual(newSign.sent.length, before, 'moving only the reviews posts nothing');
   assert.strictEqual((await T.getTournament(t.id)).reviewChannelId, oldSign.id);
+});
+
+test('the Captain Role: Captains get it, a transfer moves it, a Captain of two teams keeps it, a new role replaces it, the end takes it', async () => {
+  const P = require('../src/utils/server/tournamentPlay');
+  const guild = fakeGuild('g-captain');
+  const signup = await guild.channels.create({ name: 'sign-ups' });
+  const makeTournament = async (name) => {
+    const made = (await T.createTournament(guild.id, { ...base, name, signupChannelId: signup.id }, NOW)).tournament;
+    await T.updateTournament(made.id, (saved) => {
+      saved.closesAt = Date.now() + 3_600_000;
+      saved.messageId = 'embed1';
+    });
+    return made;
+  };
+  const signUp = (tournament, userId, name) => route('Tournament team name')
+    .execute(act(guild, userId, { customId: `${T.TEAM_MODAL_ID}:${tournament.id}`, name }));
+  const onlyTeam = async (tournament) => Object.values((await T.getTournament(tournament.id)).teams)[0];
+  let logMark = 0;
+  // The Captain Role gives and takes logged since the last call.
+  const captainRoleMoves = () => {
+    const moves = guild.log.slice(logMark).filter((line) => /capRole|newRole/.test(line));
+    logMark = guild.log.length;
+    return moves;
+  };
+
+  const firstCup = await makeTournament('First Cup');
+  await signUp(firstCup, 'cap', 'First Team');
+  assert.deepStrictEqual(captainRoleMoves(), [], 'off: a new Captain gets no Captain Role');
+
+  assert.strictEqual(await T.changeCaptainRole(guild, 'capRole'), 1);
+  assert.strictEqual(await T.captainRole(guild.id), 'capRole');
+  assert.deepStrictEqual(captainRoleMoves(), ['give capRole cap'], 'turned on: the Captains of today get it');
+
+  const firstTeam = await onlyTeam(firstCup);
+  await T.editTeam(firstCup.id, firstTeam.id, (saved) => {
+    saved.members.p2 = { sub: false, status: 'approved', at: NOW };
+  });
+  await teamCmd.execute(act(guild, 'cap', { sub: 'transfer', options: { member: 'p2' } }));
+  assert.deepStrictEqual(captainRoleMoves(), ['take capRole cap', 'give capRole p2'], '/team transfer moves it');
+
+  const secondCup = await makeTournament('Second Cup');
+  await signUp(secondCup, 'p2', 'Second Team');
+  assert.deepStrictEqual(captainRoleMoves(), ['give capRole p2']);
+  const secondTeam = await onlyTeam(secondCup);
+  await route('Tournament disband')
+    .execute(act(guild, 'p2', { customId: `${T.DISBAND_ID}:${secondCup.id}:${secondTeam.id}:p2` }));
+  assert.deepStrictEqual(captainRoleMoves(), ['give capRole p2'], 'still the Captain of First Team, so it stays');
+
+  await T.changeCaptainRole(guild, 'newRole');
+  assert.deepStrictEqual(captainRoleMoves(), ['take capRole p2', 'give newRole p2'], 'a new role replaces the old one');
+
+  assert.ok((await P.end(guild, firstCup.id)).ok);
+  assert.deepStrictEqual(captainRoleMoves(), ['take newRole p2'], 'the tournament ended');
+  await T.changeCaptainRole(guild, null);
+  assert.strictEqual(await T.captainRole(guild.id), null);
 });

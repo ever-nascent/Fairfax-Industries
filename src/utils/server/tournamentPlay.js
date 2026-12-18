@@ -14,6 +14,7 @@ module.exports = {
   ...require('./tournamentPlay/bracketing'),
   ...require('./tournamentPlay/review'),
   ...require('./tournamentPlay/matches'),
+  ...require('./tournamentPlay/format'),
   ...require('./tournamentPlay/announcements'),
   ...require('./tournamentPlay/ending'),
 };

@@ -1,5 +1,6 @@
 // Run: node --test. /team-draft: the draft orders, the coin flip, the timers, lock ins, the exports,
-// and one whole draft played through the command and the buttons.
+// the lobby code of a scrim draft, an organizer's answer to a match draft, and whole drafts played
+// through the command and the buttons.
 // Throwaway data folder, never the live data/.
 process.env.DATA_DIR = require('node:fs').mkdtempSync(
   require('node:path').join(require('node:os').tmpdir(), 'fairfax-test-'),
@@ -7,8 +8,11 @@ process.env.DATA_DIR = require('node:fs').mkdtempSync(
 const test = require('./group')(__filename);
 const assert = require('node:assert');
 const tournaments = require('../src/utils/server/tournaments');
+const tournamentPlay = require('../src/utils/server/tournamentPlay');
+const { readyMatchesOf } = require('../src/utils/server/teamOptions');
 const teamDraft = require('../src/utils/server/teamDraft');
 const views = require('../src/utils/server/teamDraftViews');
+const { renderTimerGif } = require('../src/utils/server/draftCard');
 const [draftRoute] = require('../src/components/teamDraft');
 const draftCommand = require('../src/commands/general/team-draft');
 
@@ -108,6 +112,14 @@ test('answering and Ready: only the other Captain answers, and the draft starts 
   const draft = await teamDraft.createDraft({
     challenger: { captainId: 'dayCaptain' }, opponent: { captainId: 'nightCaptain' },
   });
+  const noCodeYet = await teamDraft.changeDraft(draft.id, teamDraft.markRequested);
+  assert.strictEqual(noCodeYet.reason, 'noLobbyCode', 'a scrim draft needs its lobby code first');
+  const typeCode = (typedCode) => teamDraft.changeDraft(
+    draft.id,
+    (savedDraft) => teamDraft.setLobbyCode(savedDraft, typedCode),
+  );
+  assert.strictEqual((await typeCode('   ')).reason, 'noLobbyCode');
+  assert.strictEqual((await typeCode('  ABC12 ')).draft.lobbyCode, 'ABC12');
   await teamDraft.changeDraft(draft.id, teamDraft.markRequested);
   const answer = (userId) => teamDraft.changeDraft(
     draft.id,
@@ -170,6 +182,43 @@ test('time running out: a random open hero is locked in, once, and the Reserve i
   assert.strictEqual(teamDraft.timeRunsOutAt(durationDraft), 600_000);
 });
 
+test('a countdown redrawn mid-step starts at the time left, and past the end it still draws', async () => {
+  const draft = await runningDraft({ ...teamDraft.DEFAULT_SETTINGS, timer: 'round' }, 60_000);
+  assert.strictEqual(teamDraft.secondsIntoStep(draft, 60_000 + 12_900), 12);
+  const wholeCountdown = renderTimerGif(draft);
+  const lateCountdown = renderTimerGif(draft, 20);
+  const finishedCountdown = renderTimerGif(draft, 999);
+  assert.ok(lateCountdown.length < wholeCountdown.length, '20 seconds in has fewer frames');
+  assert.ok(finishedCountdown.length > 0 && finishedCountdown.length < lateCountdown.length);
+});
+
+test('an organizer answers a finished match draft once: Approve needs a lobby code', async () => {
+  const draft = await teamDraft.createDraft({
+    matchId: 'R1-1',
+    matchTitle: 'Match R1-1, Final',
+    challenger: { captainId: 'dayCaptain' },
+    opponent: { captainId: 'nightCaptain' },
+  });
+  const approve = (typedCode) => teamDraft.changeDraft(
+    draft.id,
+    (savedDraft) => teamDraft.approveDraft(savedDraft, 'organizer', typedCode),
+  );
+  const deny = () => teamDraft.changeDraft(
+    draft.id,
+    (savedDraft) => teamDraft.denyDraft(savedDraft, 'organizer'),
+  );
+  assert.strictEqual(teamDraft.sendProblem(draft), null, 'a match draft is sent with no lobby code');
+  assert.strictEqual((await approve('LOBBY9')).reason, 'gone', 'not finished yet');
+  await teamDraft.changeDraft(draft.id, (savedDraft) => {
+    savedDraft.status = 'finished';
+    return { ok: true };
+  });
+  assert.strictEqual((await approve('  ')).reason, 'noLobbyCode');
+  assert.deepStrictEqual((await deny()).draft.approval, { isApproved: false, organizerId: 'organizer' });
+  assert.strictEqual((await approve('LOBBY9')).reason, 'answered');
+  assert.strictEqual((await deny()).reason, 'answered');
+});
+
 test('the exports: one row per step, and a team name with a comma is quoted', async () => {
   let draft = await runningDraft(teamDraft.DEFAULT_SETTINGS);
   while (draft.status === 'drafting') {
@@ -229,16 +278,20 @@ function fakeChannel(channelId) {
   return channel;
 }
 
-// A stand-in server with a sign-up channel and one channel per team.
+// A stand-in server with a sign-up channel, the organizers' review channel and one channel per team.
 function fakeGuild() {
-  const channelIds = ['signup', 'day-channel', 'night-channel'];
+  const channelIds = ['signup', 'review', 'day-channel', 'night-channel'];
   const channels = new Map(channelIds.map((channelId) => [channelId, fakeChannel(channelId)]));
   return { id: 'test-guild', channels: { cache: channels }, emojis: { cache: { find: () => undefined } } };
 }
 
 // A stand-in command, click, dropdown choice or pop-up by `userId`. What the Bot answered is kept in
-// `answers`.
-function act(guild, userId, { customId, values, typed = {}, options = {}, channelId = 'elsewhere' } = {}) {
+// `answers`. `isOrganizer` gives the member Manage Server, which makes them an organizer.
+function act(
+  guild,
+  userId,
+  { customId, values, typed = {}, options = {}, channelId = 'elsewhere', isOrganizer = false } = {},
+) {
   const answers = [];
   const record = async (payload) => answers.push(payload);
   return {
@@ -249,6 +302,7 @@ function act(guild, userId, { customId, values, typed = {}, options = {}, channe
     values,
     answers,
     user: { id: userId, toString: () => `<@${userId}>` },
+    memberPermissions: { has: () => isOrganizer },
     options: { getString: (optionName) => options[optionName] ?? null },
     fields: { getTextInputValue: (inputId) => typed[inputId] },
     isButton: () => !values,
@@ -327,9 +381,12 @@ test('a whole draft in Discord: the command, the request, Ready, 18 lock ins, th
   const roundTimer = await press('dayCaptain', idOf('timer:round'));
   assert.deepStrictEqual(
     roundTimer.answers[0].embeds[0].toJSON().fields.map((field) => field.name),
-    ['Order', 'First Pick', 'Timer', 'Per Step'],
+    ['Order', 'First Pick', 'Timer', 'Per Step', 'Lobby Code'],
   );
   await press('dayCaptain', idOf('order'), { values: ['bans3'] });
+  assert.match(lastAnswerText(await press('dayCaptain', idOf('send'))), /Set the \*\*Lobby Code\*\* first/);
+  const coded = await press('dayCaptain', idOf('codePopup'), { typed: { lobbyCode: 'ABC12' } });
+  assert.strictEqual(coded.answers[0].embeds[0].toJSON().fields.at(-1).value, '**ABC12**');
   const sent = await press('dayCaptain', idOf('send'));
   assert.match(lastAnswerText(sent), /^Your Draft Request was successfully delivered\.\nPlease wait for \*\*Night Shift\*\*/);
   const request = nightChannel.sent[0];
@@ -343,7 +400,7 @@ test('a whole draft in Discord: the command, the request, Ready, 18 lock ins, th
   assert.strictEqual(readyCard.content, '<@dayCaptain>');
   assert.deepStrictEqual(
     readyCard.embeds[0].toJSON().fields.map((field) => field.name),
-    ['Hidden King', 'Archmother', 'First Pick', 'Waiting For'],
+    ['Hidden King', 'Archmother', 'First Pick', 'Lobby Code', 'Waiting For'],
   );
   assert.strictEqual(nightChannel.sent.length, 2);
 
@@ -365,6 +422,11 @@ test('a whole draft in Discord: the command, the request, Ready, 18 lock ins, th
   assert.match(lastAnswerText(outOfTurn), /other team's turn/);
   const chosen = await press(firstCaptain, idOf('hero:0'), { values: ['abrams'] });
   assert.ok(customIdsIn(chosen.answers[0]).includes(idOf('lock:abrams')));
+  assert.deepStrictEqual(
+    chosen.answers[0].files.map((file) => file.name),
+    ['draft-board.jpg', 'draft-timer.gif'],
+    'choosing a hero redraws the countdown, or Discord plays the old one from its start',
+  );
 
   while (draft.status === 'drafting') {
     await press(captainToMove(draft), idOf(`lock:${teamDraft.openHeroes(draft)[0].slug}`));
@@ -375,13 +437,17 @@ test('a whole draft in Discord: the command, the request, Ready, 18 lock ins, th
     assert.deepStrictEqual(customIdsIn(finalCard), [idOf('again'), idOf('export:json'), idOf('export:csv')]);
     assert.deepStrictEqual(finalCard.files.map((file) => file.name), ['draft-board.jpg']);
     assert.deepStrictEqual(finalCard.attachments, []);
+    assert.strictEqual(finalCard.embeds[0].toJSON().fields.at(-1).value, '**ABC12**');
   }
+  assert.strictEqual(guild.channels.cache.get('review').sent.length, 0, 'a scrim draft needs no organizer');
 
   const exported = await press('stranger', idOf('export:csv'));
   assert.strictEqual(exported.answers[0].files[0].name, `draft-${draftId}.csv`);
   assert.match(lastAnswerText(await press('stranger', idOf('again'))), /Only the team's Captain/);
   await press('nightCaptain', idOf('again'));
   assert.strictEqual(dayChannel.sent.length, 2);
+  const againFields = dayChannel.sent[1].embeds[0].toJSON().fields;
+  assert.strictEqual(againFields.find((field) => field.name === 'Lobby Code').value, '**ABC12**');
   assert.match(lastAnswerText(await press('dayCaptain', idOf('again'))), /already started again/);
 });
 
@@ -426,6 +492,90 @@ test('a Solo draft: no team needed, one member drafts both sides in one private 
   assert.notStrictEqual(customIdsIn(newBoard)[0].split(':')[1], draftId);
 });
 
+// Verifies both Captains of the shared tournament, closes its sign-ups and makes its bracket: one
+// match between the two teams. Returns the saved tournament.
+async function startSharedBracket() {
+  const teamsByName = await tournamentWithTwoTeams();
+  const [tournament] = await tournaments.running('test-guild');
+  for (const team of Object.values(teamsByName)) {
+    await tournaments.editTeam(tournament.id, team.id, (savedTeam) => {
+      savedTeam.members[team.captainId].status = 'approved';
+    });
+  }
+  await tournamentPlay.closeNow(tournament.id);
+  const started = await tournamentPlay.start(tournament.id);
+  assert.ok(started.ok, 'the bracket is made');
+  return started.t;
+}
+
+// This check makes the shared tournament's bracket. A scrim draft works the same with or without one.
+test('a match draft: picked by its match, and an organizer approves the final draft with a lobby code', async () => {
+  const guild = fakeGuild();
+  const reviewChannel = guild.channels.cache.get('review');
+  const teamChannels = ['day-channel', 'night-channel'].map((channelId) => guild.channels.cache.get(channelId));
+  const tournament = await startSharedBracket();
+  const dayTeam = tournaments.teamOf(tournament, 'dayCaptain');
+  const [{ matchId }] = readyMatchesOf(tournament, dayTeam);
+  const press = async (userId, customId, extra = {}) => {
+    const interaction = act(guild, userId, { customId, ...extra });
+    await draftRoute.execute(interaction);
+    return interaction;
+  };
+
+  const wrongMatch = act(guild, 'dayCaptain', { options: { match: 'nope' } });
+  await draftCommand.execute(wrongMatch);
+  assert.match(lastAnswerText(wrongMatch), /no match with that code/);
+  const wrongTeam = act(guild, 'dayCaptain', { options: { match: matchId, team: dayTeam.id } });
+  await draftCommand.execute(wrongTeam);
+  assert.match(lastAnswerText(wrongTeam), /not in that match/);
+
+  const command = act(guild, 'dayCaptain', { options: { match: matchId.toLowerCase() } });
+  await draftCommand.execute(command);
+  const setupMenu = command.answers[0];
+  const draftId = customIdsIn(setupMenu)[0].split(':')[1];
+  const idOf = (action) => `team_draft:${draftId}:${action}`;
+  assert.strictEqual(setupMenu.embeds[0].toJSON().title, 'Draft Against Night Shift');
+  assert.ok(setupMenu.embeds[0].toJSON().fields.some((field) => field.name === 'Match'));
+  assert.ok(!customIdsIn(setupMenu).includes(idOf('code')), 'a match draft has no Set Lobby Code');
+
+  await press('dayCaptain', idOf('send'));
+  await press('nightCaptain', idOf('accept'));
+  await press('dayCaptain', idOf('ready'));
+  await press('nightCaptain', idOf('ready'));
+  let draft = await teamDraft.getDraft(draftId);
+  while (draft.status === 'drafting') {
+    await press(captainToMove(draft), idOf(`lock:${teamDraft.openHeroes(draft)[0].slug}`));
+    draft = await teamDraft.getDraft(draftId);
+  }
+  const lobbyCodeOn = (payload) => payload.embeds[0].toJSON().fields
+    .find((field) => field.name === 'Lobby Code').value;
+  for (const channel of teamChannels) {
+    assert.match(lobbyCodeOn(channel.edits.at(-1).payload), /once the finished draft is approved/);
+  }
+  assert.strictEqual(reviewChannel.sent.length, 1);
+  const approvalCard = reviewChannel.sent[0];
+  assert.match(approvalCard.embeds[0].toJSON().title, /^Draft to Approve: /);
+  assert.deepStrictEqual(customIdsIn(approvalCard), [idOf('approve'), idOf('deny')]);
+
+  assert.match(lastAnswerText(await press('dayCaptain', idOf('approve'))), /Only tournament organizers/);
+  assert.match(lastAnswerText(await press('dayCaptain', idOf('deny'))), /Only tournament organizers/);
+  const popup = await press('organizer', idOf('approve'), { isOrganizer: true });
+  assert.strictEqual(popup.answers[0].toJSON().custom_id, idOf('approvePopup'));
+  const approved = await press('organizer', idOf('approvePopup'), {
+    isOrganizer: true, typed: { lobbyCode: ' LOBBY9 ' },
+  });
+  const answeredCard = approved.answers.at(-1);
+  assert.match(answeredCard.embeds[0].toJSON().title, /^Draft Approved: /);
+  assert.match(answeredCard.embeds[0].toJSON().description, /^Approved by <@organizer>/);
+  assert.deepStrictEqual(answeredCard.components, []);
+  for (const channel of teamChannels) {
+    assert.strictEqual(lobbyCodeOn(channel.edits.at(-1).payload), '**LOBBY9**');
+    assert.match(channel.sent.at(-1).embeds[0].toJSON().description, /Lobby Code: \*\*LOBBY9\*\*/);
+  }
+  const again = await press('organizer', idOf('deny'), { isOrganizer: true });
+  assert.match(lastAnswerText(again), /already answered/);
+});
+
 test('Decline and Cancel Draft: the draft is deleted and both teams are told', async () => {
   const guild = fakeGuild();
   const dayChannel = guild.channels.cache.get('day-channel');
@@ -436,7 +586,12 @@ test('Decline and Cancel Draft: the draft is deleted and both teams are told', a
       options: { team: teamsByName['Night Shift'].id }, channelId: 'day-channel',
     });
     await draftCommand.execute(command);
-    return customIdsIn(command.answers[0])[0].split(':')[1];
+    const draftId = customIdsIn(command.answers[0])[0].split(':')[1];
+    const typeCode = act(guild, 'dayCaptain', {
+      customId: `team_draft:${draftId}:codePopup`, typed: { lobbyCode: 'ABC12' },
+    });
+    await draftRoute.execute(typeCode);
+    return draftId;
   };
   const press = async (userId, customId) => {
     const interaction = act(guild, userId, { customId });

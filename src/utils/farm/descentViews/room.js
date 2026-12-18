@@ -170,14 +170,14 @@ async function roomView(member, descent, { note = null, quit = false, viewing = 
         ? 'Walk past it for a Level.'
         : 'Walk past it for a level and a pick.');
   }
-  else lines.push(`**Next:** ${descentLogic.roomLine(spec)}`);
   if (spec.teleported) lines.unshift('The Teleporter brought you here.', '');
   if ((descentLogic.EVENT_KINDS.includes(spec.kind) || spec.kind === 'visit')
     && !['rest', 'breather'].includes(spec.kind)) lines.push(
       '',
       spec.noPick ? 'You gain a Level either way.' : 'You gain a Level and a Pick either way.',
     );
-  roomEmbed.setDescription(lines.join('\n'));
+  // A fight room has no lines: its Enemies field says it all, and Discord rejects an empty description.
+  roomEmbed.setDescription(lines.length ? lines.join('\n') : null);
   if (spec.kind === 'fight' && !quit) {
     const seen = new Set();
     const affixes = (group) => [group.affix, group.affix2].filter(Boolean);

@@ -1,5 +1,5 @@
-// /team: a tournament team's own commands. Invite, remove, transfer, rename, disband, report and scrim are for its
-// Captain; roster, verify and leave are for everyone on it.
+// /team: a tournament team's own commands. Invite, report and scrim are for its Captain and Co-Captain. Remove,
+// transfer, co-captain, rename and disband are for its Captain alone. Roster, verify and leave are for everyone on it.
 // A slash command. `data` is what Discord shows: name, description, options. `execute` runs when someone uses it.
 // `autocomplete` lists the member's tournaments, matches and the teams to scrim.
 // The rules and every message: utils/server/tournaments.js.
@@ -12,7 +12,7 @@ const verification = require('../../utils/server/verification');
 const brackets = require('../../utils/server/bracket');
 const { findPhrase, getPhrases } = require('../../utils/server/censor');
 const {
-  MOST_CHOICES, tournamentOption, tournamentChoices, otherTeamsFor, teamChoice,
+  MOST_CHOICES, tournamentOption, tournamentChoices, otherTeamsFor, teamChoice, matchChoices,
 } = require('../../utils/server/teamOptions');
 
 const ANY_TEAM = '*'; // the `team` choice for an open scrim any team can accept
@@ -25,22 +25,6 @@ const memberOption = (about) => (option) => option
 
 // Tells the member privately why the team change was refused.
 const refuse = (interaction, outcome) => privateReply(interaction, tournaments.TEAM_WHY_NOT[outcome.reason]);
-
-// Autocomplete for `match`: the team's matches that are ready to report.
-async function matchChoices(interaction) {
-  const { t: tournament, team } = await tournamentPlay.findMine(interaction);
-  if (!tournament?.bracket) return [];
-  const matchStates = brackets.resolve(tournament.bracket);
-  const isTeamIn = (match) => match.a === team.id || match.b === team.id;
-  const opponentIdIn = (match) => (match.a === team.id ? match.b : match.a);
-  return tournament.bracket.order
-    .filter((matchId) => matchStates[matchId].state === 'ready' && isTeamIn(matchStates[matchId]))
-    .slice(0, 25)
-    .map((matchId) => ({
-      name: `${matchId}: vs ${tournamentPlay.teamName(tournament, opponentIdIn(matchStates[matchId]))}`.slice(0, 100),
-      value: matchId,
-    }));
-}
 
 // Autocomplete for `team`: Any Team, then the teams still in that the member's team can scrim.
 // Someone not on a team still sees the teams of the only running tournament. Running it tells them they need a team.
@@ -81,7 +65,7 @@ async function reportWin(interaction, tournament, team) {
     `**${team.name}** reported a ${score} win over **${report.other.name}** in **${matchTitle}**. Press **Confirm** if that is right, or **Dispute**.`,
   );
   await tournamentPlay.tellMatch(guild, report.t, report.other, {
-    content: `<@${report.other.captainId}>`,
+    content: tournaments.leaderMentions(report.other),
     embeds: [confirmRequest],
     components: [tournamentPlay.resultRow(report.t, report.matchId)],
   });
@@ -215,14 +199,58 @@ async function removeFromTeam(interaction, tournament, team) {
 }
 
 // /team transfer: the Captain hands the team to another player on it and stays on as a player.
+// The Captain Role moves with it.
 async function transferCaptain(interaction, tournament, team) {
   const { guild, user } = interaction;
   const newCaptain = interaction.options.getUser('member');
   const transfer = await tournaments.transferTeam(tournament.id, team.id, user.id, newCaptain.id);
   if (!transfer.ok) return refuse(interaction, transfer);
   await tournaments.giveRole(guild, team, newCaptain.id);
+  await tournaments.syncCaptainRole(guild, [user.id, newCaptain.id]);
   await tournaments.note(guild, tournament.id, team.id, `${newCaptain} is the Captain of **${team.name}** now.`);
   return privateReply(interaction, `${newCaptain} is the Captain of **${team.name}** now. You are still on the team.`);
+}
+
+// What a Co-Captain can do, told to the Captain who picked them.
+const coCaptainPowersText = (coCaptain) => (
+  `${coCaptain} can invite members, Check In, report and confirm results, and set up scrims.`
+);
+
+// Refusals of /team co-captain that name the member. Every other reason reads from TEAM_WHY_NOT.
+const CO_CAPTAIN_WHY_NOT = {
+  alreadyCoCaptain: (member) => `${member} is already your Co-Captain.`,
+  notOnTeam:        (member) => `${member} is not on your team.`,
+};
+
+// Makes `pickedUser` the team's Co-Captain and tells the Captain what a Co-Captain can do.
+// A Co-Captain the team already had loses the place.
+async function pickCoCaptain(interaction, tournament, team, pickedUser) {
+  const { guild, user } = interaction;
+  const picking = await tournaments.setCoCaptain(tournament.id, team.id, user.id, pickedUser.id);
+  const namedRefusal = CO_CAPTAIN_WHY_NOT[picking.reason];
+  if (namedRefusal) return privateReply(interaction, namedRefusal(pickedUser));
+  if (!picking.ok) return refuse(interaction, picking);
+  await tournaments.note(guild, tournament.id, team.id, `${pickedUser} is the Co-Captain now.`);
+  const pickedText = tournaments.coCaptainPickedText(team, pickedUser.id, picking.replacedId);
+  return privateReply(interaction, `${pickedText}\n${coCaptainPowersText(pickedUser)}`);
+}
+
+// Takes the Co-Captain's place away. The member stays on the team.
+async function removeCoCaptain(interaction, tournament, team) {
+  const { guild, user } = interaction;
+  const removal = await tournaments.clearCoCaptain(tournament.id, team.id, user.id);
+  if (!removal.ok) return refuse(interaction, removal);
+  const { removedId } = removal;
+  await tournaments.note(guild, tournament.id, team.id, `<@${removedId}> is no longer the Co-Captain.`);
+  return privateReply(interaction, tournaments.coCaptainRemovedText(team, removedId));
+}
+
+// /team co-captain: the Captain picks the team's Co-Captain, or removes the Co-Captain when `member` is left empty.
+function changeCoCaptain(interaction, tournament, team) {
+  const pickedUser = interaction.options.getUser('member');
+  return pickedUser
+    ? pickCoCaptain(interaction, tournament, team, pickedUser)
+    : removeCoCaptain(interaction, tournament, team);
 }
 
 // /team rename: the Captain asks the organizers for a new team name. A name the censor blocks is refused, and an
@@ -292,6 +320,7 @@ const HANDLERS_BY_SUBCOMMAND = {
   invite: inviteMember,
   remove: removeFromTeam,
   transfer: transferCaptain,
+  'co-captain': changeCoCaptain,
   rename: requestRename,
   disband: confirmDisband,
   leave: leaveTeam,
@@ -303,7 +332,7 @@ module.exports = {
     .setDescription('Your tournament team.')
     .addSubcommand((subcommand) => subcommand
       .setName('invite')
-      .setDescription('Captain: invite a member to your team.')
+      .setDescription('Captain or Co-Captain: invite a member to your team.')
       .addUserOption(memberOption('Who to invite'))
       .addBooleanOption((option) => option
         .setName('substitute')
@@ -318,6 +347,13 @@ module.exports = {
       .setName('transfer')
       .setDescription('Captain: hand your team to another player on it.')
       .addUserOption(memberOption('The new Captain'))
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('co-captain')
+      .setDescription('Captain: pick a Co-Captain to help run your team. Leave member empty to remove the Co-Captain.')
+      .addUserOption((option) => option
+        .setName('member')
+        .setDescription('Who to make Co-Captain'))
       .addStringOption(tournamentOption))
     .addSubcommand((subcommand) => subcommand
       .setName('rename')
@@ -343,7 +379,7 @@ module.exports = {
       .addStringOption(tournamentOption))
     .addSubcommand((subcommand) => subcommand
       .setName('report')
-      .setDescription('Captain: report a match your team won.')
+      .setDescription('Captain or Co-Captain: report a match your team won.')
       .addStringOption((option) => option
         .setName('score')
         .setDescription('Wins first, like 2-1')
@@ -355,7 +391,7 @@ module.exports = {
       .addStringOption(tournamentOption))
     .addSubcommand((subcommand) => subcommand
       .setName('scrim')
-      .setDescription('Captain: a practice match against another team.')
+      .setDescription('Captain or Co-Captain: a practice match against another team.')
       .addStringOption((option) => option
         .setName('team')
         .setDescription('The team to challenge, or Any Team to post it for anyone')

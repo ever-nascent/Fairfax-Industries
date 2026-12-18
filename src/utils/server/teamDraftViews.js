@@ -1,6 +1,7 @@
 // Every message of a team draft, in the order members see them: the setup menu a Captain gets from
 // /team-draft, the Draft Request the other team's Captain answers, the Ready card both teams get once the
-// coin is flipped, the live board with its hero dropdowns, and the final draft.
+// coin is flipped, the live board with its hero dropdowns, the final draft, and the card organizers
+// approve a finished match draft on.
 // The rules: teamDraft.js. The pictures: draftCard.js.
 const {
   ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, ModalBuilder,
@@ -9,8 +10,9 @@ const {
 const { BRAND_COLOR } = require('../../config');
 const { HEROES, getHero, heroEmoji } = require('../heroes');
 const {
-  SIDES, ORDERS, TIMERS, CLOCKS,
+  SIDES, ORDERS, TIMERS, CLOCKS, LOBBY_CODE_MAX_LENGTH,
   stepsOf, clocksOf, minutesText, teamOn, drafterName, currentStep, draftedSteps, openHeroes,
+  isScrimDraft, sendProblem,
 } = require('./teamDraft');
 const { renderOrderCard, renderBoard, renderTimerGif } = require('./draftCard');
 
@@ -19,6 +21,7 @@ const ORDER_CARD_NAME = 'draft-order.png';
 const BOARD_NAME = 'draft-board.jpg';
 const TIMER_NAME = 'draft-timer.gif';
 const SIDES_ARE_RANDOM = 'It will then be randomly decided who is Hidden King and who is Archmother.';
+const LOBBY_CODE_INPUT = 'lobbyCode'; // the custom id of the box in the lobby code pop-up
 const MENU_SIZE = 25; // the most options Discord allows in one dropdown
 const ACTION_VERBS = { ban: 'banning', pick: 'picking' };
 const ACTION_LABELS = { ban: 'Ban', pick: 'Pick' };
@@ -70,18 +73,44 @@ const settingsFields = (settings) => [
   ...clockFields(settings),
 ];
 
-// An embed that shows the draft's settings and its Draft Order card, with the card as the file to send
-// with it.
+// What the Lobby Code field says: the code, or why there is none yet.
+function lobbyCodeText(draft) {
+  if (draft.lobbyCode) return `**${draft.lobbyCode}**`;
+  if (!draft.matchId) return 'Not Set';
+  if (draft.approval) return 'An organizer denied this draft. Press **Draft Again**.';
+  return 'An organizer sends it once the finished draft is approved.';
+}
+
+// A match draft's Match as an inline field. No field for a scrim or Solo draft.
+const matchFields = (draft) => (draft.matchId
+  ? [{ name: 'Match', value: draft.matchTitle, inline: true }]
+  : []);
+// The Lobby Code as a field. No field for a Solo draft, which is played in no lobby.
+const lobbyCodeFields = (draft) => (draft.isSolo
+  ? []
+  : [{ name: 'Lobby Code', value: lobbyCodeText(draft) }]);
+
+// An embed that shows the draft's settings, its Match or Lobby Code and its Draft Order card, with
+// the card as the file to send with it.
 function settingsCard(draft, title, description) {
   const embed = new EmbedBuilder()
     .setColor(BRAND_COLOR)
     .setTitle(title)
     .setDescription(description)
     .addFields(settingsFields(draft.settings))
+    .addFields(matchFields(draft))
+    .addFields(lobbyCodeFields(draft))
     .setImage(`attachment://${ORDER_CARD_NAME}`);
   const orderCard = new AttachmentBuilder(renderOrderCard(draft.settings), { name: ORDER_CARD_NAME });
   return { embeds: [embed], files: [orderCard] };
 }
+
+// What a draft against a team is told to do on the setup menu. A scrim draft needs its lobby code
+// first. A match draft gets its code from an organizer once it is finished.
+const teamSetupText = (draft) => (isScrimDraft(draft)
+  ? `Set the **Lobby Code** and pick the Settings, then press **Send Request**.\n${SIDES_ARE_RANDOM}`
+  : `Pick the Settings, then press **Send Request**.\n${SIDES_ARE_RANDOM}\n`
+    + 'An organizer approves the finished draft and sends the **Lobby Code**.');
 
 // What differs on the setup menu between a draft against a team and a Solo draft: its title, its
 // description, and the action and label of the green button.
@@ -94,10 +123,27 @@ const setupWording = (draft) => (draft.isSolo
   }
   : {
     title: `Draft Against ${draft.opponent.name}`,
-    description: `Pick the Settings, then press **Send Request**.\n${SIDES_ARE_RANDOM}`,
+    description: teamSetupText(draft),
     action: 'send',
     label: 'Send Request',
   });
+
+// The buttons along the bottom of the setup menu: Set Times, Set Lobby Code on a scrim draft, the
+// green button and Cancel. Send Request is switched off until a scrim draft has its lobby code.
+function setupButtons(draft) {
+  const wording = setupWording(draft);
+  const lobbyCodeButtons = isScrimDraft(draft)
+    ? [draftButton(draft, 'code', null, 'Set Lobby Code', ButtonStyle.Secondary)]
+    : [];
+  const isSendBlocked = sendProblem(draft) === 'noLobbyCode';
+  return [
+    draftButton(draft, 'times', null, 'Set Times', ButtonStyle.Secondary),
+    ...lobbyCodeButtons,
+    draftButton(draft, wording.action, null, wording.label, ButtonStyle.Success)
+      .setDisabled(isSendBlocked),
+    draftButton(draft, 'cancel', null, 'Cancel', ButtonStyle.Danger),
+  ];
+}
 
 // The draft's title on its cards: both teams, Hidden King's first, or Solo Draft.
 const draftTitle = (draft) => (draft.isSolo
@@ -121,11 +167,7 @@ function setupView(draft) {
       row(orderMenu(draft)),
       row(...firstPickButtons),
       row(...timerButtons),
-      row(
-        draftButton(draft, 'times', null, 'Set Times', ButtonStyle.Secondary),
-        draftButton(draft, wording.action, null, wording.label, ButtonStyle.Success),
-        draftButton(draft, 'cancel', null, 'Cancel', ButtonStyle.Danger),
-      ),
+      row(...setupButtons(draft)),
     ],
   };
 }
@@ -145,6 +187,25 @@ function timesModal(draft) {
     .setTitle('Set Times')
     .addComponents(timeInputs.map((timeInput) => row(timeInput)));
 }
+
+// The pop-up that asks for the Deadlock lobby code, filled with the code set so far. `popupAction`
+// is the action its custom id carries. The typed code is read back with lobbyCodeFrom.
+function lobbyCodeModal(draft, popupAction, title) {
+  const codeInput = new TextInputBuilder()
+    .setCustomId(LOBBY_CODE_INPUT)
+    .setLabel('Lobby Code')
+    .setStyle(TextInputStyle.Short)
+    .setMaxLength(LOBBY_CODE_MAX_LENGTH)
+    .setRequired(true);
+  if (draft.lobbyCode) codeInput.setValue(draft.lobbyCode);
+  return new ModalBuilder()
+    .setCustomId(`${DRAFT_ID}:${draft.id}:${popupAction}`)
+    .setTitle(title)
+    .addComponents(row(codeInput));
+}
+
+// The code typed in a sent lobby code pop-up.
+const lobbyCodeFrom = (interaction) => interaction.fields.getTextInputValue(LOBBY_CODE_INPUT);
 
 // Why a typed time was refused: the clock's name and the range it takes.
 function badTimeText(clock) {
@@ -199,6 +260,8 @@ function readyView(draft) {
       { name: SIDES.hk.name, value: hiddenKingTeam.name, inline: true },
       { name: SIDES.am.name, value: archmotherTeam.name, inline: true },
       { name: 'First Pick', value: teamOn(draft, draft.settings.firstPick).name, inline: true },
+      ...matchFields(draft),
+      ...lobbyCodeFields(draft),
       { name: 'Waiting For', value: waitingCaptains(draft) },
     );
   return {
@@ -221,8 +284,11 @@ function bankFields(draft) {
 }
 
 // The live board both teams watch: whose turn it is, the countdown GIF and the board picture, in the
-// colour of the side drafting now. The team drafting also gets pickerRows under its copy.
-async function boardView(draft) {
+// colour of the side drafting now. It has no components: the team drafting gets pickerRows under its
+// copy, and a redraw that leaves them out keeps the ones the message has.
+// `secondsElapsed` is how long the step has already run, so a redraw's countdown starts at the time
+// left.
+async function boardView(draft, secondsElapsed = 0) {
   const step = currentStep(draft);
   const embed = new EmbedBuilder()
     .setColor(SIDES[step.side].color)
@@ -239,8 +305,9 @@ async function boardView(draft) {
     .setThumbnail(`attachment://${TIMER_NAME}`)
     .setImage(`attachment://${BOARD_NAME}`)
     .setFooter({ text: 'When time runs out, the Bot locks in a random hero.' });
-  const timerFile = new AttachmentBuilder(renderTimerGif(draft), { name: TIMER_NAME });
-  return { embeds: [embed], files: [await boardFile(draft), timerFile], components: [] };
+  const timerGif = renderTimerGif(draft, secondsElapsed);
+  const timerFile = new AttachmentBuilder(timerGif, { name: TIMER_NAME });
+  return { embeds: [embed], files: [await boardFile(draft), timerFile] };
 }
 
 // One dropdown per group of HERO_MENUS, holding the heroes of that group nobody has taken yet and named
@@ -297,16 +364,21 @@ const sideField = (draft, side) => ({
   value: `**Picks** ${heroNames(draft, side, 'pick')}\n**Bans** ${heroNames(draft, side, 'ban')}`,
 });
 
-// The finished draft both teams keep: each side's Picks and Bans, the full board, and the buttons to
-// draft again or export it.
+// An embed of the finished draft under `title`: each side's Picks and Bans, its Match, its Lobby
+// Code when `showsLobbyCode` is on, and the full board. Send boardFile with it.
+const finishedEmbed = (draft, title, showsLobbyCode) => new EmbedBuilder()
+  .setColor(BRAND_COLOR)
+  .setTitle(title)
+  .addFields(Object.keys(SIDES).map((side) => sideField(draft, side)))
+  .addFields(matchFields(draft))
+  .addFields(showsLobbyCode ? lobbyCodeFields(draft) : [])
+  .setImage(`attachment://${BOARD_NAME}`);
+
+// The finished draft both teams keep: each side's Picks and Bans, the lobby code or why there is none
+// yet, the full board, and the buttons to draft again or export it.
 async function finalView(draft) {
-  const embed = new EmbedBuilder()
-    .setColor(BRAND_COLOR)
-    .setTitle(draftTitle(draft))
-    .addFields(Object.keys(SIDES).map((side) => sideField(draft, side)))
-    .setImage(`attachment://${BOARD_NAME}`);
   return {
-    embeds: [embed],
+    embeds: [finishedEmbed(draft, draftTitle(draft), true)],
     files: [await boardFile(draft)],
     components: [row(
       draftButton(draft, 'again', null, 'Draft Again', ButtonStyle.Success),
@@ -316,8 +388,55 @@ async function finalView(draft) {
   };
 }
 
+// What the approval card says at each stage: its title before the team names, and the line under it.
+const APPROVAL_WORDING = {
+  waiting: {
+    title: 'Draft to Approve',
+    describe: () => 'Set up the lobby in Deadlock, then press **Approve** and type its **Lobby Code**.\n'
+      + 'Both teams are sent the code.',
+  },
+  approved: {
+    title: 'Draft Approved',
+    describe: (approval) => `Approved by <@${approval.organizerId}>. Both teams have the **Lobby Code**.`,
+  },
+  denied: {
+    title: 'Draft Denied',
+    describe: (approval) => `Denied by <@${approval.organizerId}>. Both teams were told to draft again.`,
+  },
+};
+
+// Where a finished match draft stands with the organizers: 'waiting', 'approved' or 'denied'.
+function approvalStage(draft) {
+  if (!draft.approval) return 'waiting';
+  return draft.approval.isApproved ? 'approved' : 'denied';
+}
+
+// The card organizers get in the review channel for a finished match draft: the final draft with
+// Approve and Deny. Once an organizer answered it has no buttons and says who answered, with the
+// lobby code when it was approved.
+async function approvalView(draft) {
+  const stage = approvalStage(draft);
+  const wording = APPROVAL_WORDING[stage];
+  const embed = finishedEmbed(draft, `${wording.title}: ${draftTitle(draft)}`, stage === 'approved')
+    .setDescription(wording.describe(draft.approval));
+  const answerButtons = row(
+    draftButton(draft, 'approve', null, 'Approve', ButtonStyle.Success),
+    draftButton(draft, 'deny', null, 'Deny', ButtonStyle.Danger),
+  );
+  return {
+    embeds: [embed],
+    files: [await boardFile(draft)],
+    components: stage === 'waiting' ? [answerButtons] : [],
+  };
+}
+
+// What both teams are told in their channels once an organizer answered their finished match draft.
+const approvalNews = (draft) => (draft.approval.isApproved
+  ? `**${draft.matchTitle}:** An organizer approved the draft.\nLobby Code: **${draft.lobbyCode}**`
+  : `**${draft.matchTitle}:** An organizer denied the draft. Press **Draft Again** on the final draft.`);
+
 module.exports = {
   DRAFT_ID, BOARD_NAME,
-  setupView, timesModal, badTimeText, sentText, requestView, readyView,
-  boardView, pickerRows, finalView,
+  setupView, timesModal, lobbyCodeModal, lobbyCodeFrom, badTimeText, sentText, requestView, readyView,
+  boardView, pickerRows, finalView, approvalView, approvalNews,
 };

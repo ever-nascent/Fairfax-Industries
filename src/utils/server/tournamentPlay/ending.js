@@ -6,9 +6,12 @@ const { BRAND_COLOR } = require('../../../config');
 const { replyEmbed } = require('../../embeds');
 const T = require('../tournaments');
 const B = require('../bracket');
-const { EXPORT_MAX_BYTES, SCRIM_KEEP_MS, teamName, tellMatch, tellOrganizers } = require('./teams');
+const {
+  EXPORT_MAX_BYTES, RED, SCRIM_KEEP_MS, teamName, tellMatch, tellOrganizers,
+} = require('./teams');
 const { teamsView } = require('./bracketing');
 const { checkInRow, matchTitle } = require('./matches');
+const { renderChampionCard } = require('./championCard');
 
 // ---------- the minute sweep ----------
 
@@ -36,7 +39,7 @@ async function sweep(guild, id, now = Date.now()) {
       if (!m.pinged && now >= m.time - ping) {
         await T.change(id, (saved) => { saved.bracket.matches[matchId].pinged = true; return { ok: true }; });
         for (const [mine, theirs] of [sides, [...sides].reverse()]) {
-          await tellMatch(guild, t, t.teams[mine], { content: `**${matchTitle(t, matchId)}** against **${teamName(t, theirs)}** starts <t:${Math.floor(m.time / 1000)}:R>. Captain, press **Check In**.`, components: [checkInRow(t, matchId, mine)] }, { ping: true });
+          await tellMatch(guild, t, t.teams[mine], { content: `**${matchTitle(t, matchId)}** against **${teamName(t, theirs)}** starts <t:${Math.floor(m.time / 1000)}:R>. Captain or Co-Captain, press **Check In**.`, components: [checkInRow(t, matchId, mine)] }, { ping: true });
         }
       } else if (m.pinged && !m.flagged && now >= m.time) {
         await T.change(id, (saved) => { saved.bracket.matches[matchId].flagged = true; return { ok: true }; });
@@ -64,7 +67,6 @@ async function sweep(guild, id, now = Date.now()) {
 // ---------- step 7: ending, history, cleanup ----------
 
 const END_ID = 'tournament_end'; // tournament_end:<tournament id>:<user id>:<winner role id or 0>:<e end|c cancel>
-const RED = 0xed4245;
 // The winning team once the bracket is played out, else null.
 const championOf = (t) => (t.bracket && B.complete(t.bracket) ? t.teams[B.standings(t.bracket)[0].teams[0]] ?? null : null);
 // /tournament end asks first: who won, how many matches are left, and who gets the winner role. Only `userId`
@@ -93,7 +95,7 @@ function endView(t, userId, roleId = null) {
   };
 }
 // Ends a tournament: saves the final places by team name and gives `winnerRoleId` to the winning team's
-// verified players.
+// verified players. Its Captains lose the Captain Role, unless they are a Captain in another tournament.
 // Returns { ok, t, champion (a team or null), given (how many got the role) }.
 async function end(guild, id, winnerRoleId = null, now = Date.now()) {
   const t = await T.getTournament(id);
@@ -110,7 +112,44 @@ async function end(guild, id, winnerRoleId = null, now = Date.now()) {
   }
   const ended = await T.updateTournament(id, (saved) => Object.assign(saved, { endedAt: now, standings: places, champion: champion?.name ?? null, teamCount: Object.keys(saved.teams).length, scrims: {} }));
   await T.refreshSignup(guild, id);
+  await T.syncCaptainRole(guild, Object.values(t.teams).map((team) => team.captainId));
   return { ok: true, t: ended, champion, given };
+}
+const CHAMPION_GOLD = 0xf1c40f;
+const CHAMPION_BANNER = 'champion.png';
+const PODIUM_LABELS = { 2: '2nd', 3: '3rd' };
+// The verified players of a team: [userId].
+const approvedPlayerIds = (team) => Object.entries(team.members)
+  .filter(([, member]) => member.status === 'approved')
+  .map(([userId]) => userId);
+// A player's server name for the banner. A member who left the server is skipped.
+async function displayNameOf(guild, userId) {
+  const cached = guild.members?.cache?.get(userId);
+  const member = cached ?? await Promise.resolve(guild.members?.fetch?.(userId)).catch(() => null);
+  return member?.displayName ?? null;
+}
+// The public announcement when a tournament ends with a winner: the champion banner, then the players, the
+// winner role and the podium. Posted once, from /tournament end. `endedTournament` is the saved tournament
+// with its standings. Returns a message to send: { embeds, files }.
+async function championMessage(guild, endedTournament, champion, roleId = null) {
+  const playerIds = approvedPlayerIds(champion);
+  const names = (await Promise.all(playerIds.map((userId) => displayNameOf(guild, userId)))).filter(Boolean);
+  const banner = new AttachmentBuilder(
+    renderChampionCard(endedTournament.name, champion.name, names),
+    { name: CHAMPION_BANNER },
+  );
+  const podium = (endedTournament.standings ?? [])
+    .filter((row) => row.place > 1 && row.place <= 3)
+    .map((row) => `**${PODIUM_LABELS[row.place]}** ${row.teams.join(', ')}`)
+    .join('\n');
+  const mentions = playerIds.map((userId) => `<@${userId}>`).join('  ');
+  const embed = new EmbedBuilder()
+    .setColor(CHAMPION_GOLD)
+    .setDescription(`${mentions}${roleId ? `\n\nCrowned with <@&${roleId}>` : ''}`)
+    .setImage(`attachment://${CHAMPION_BANNER}`)
+    .setFooter({ text: 'Congratulations to everyone who played.' });
+  if (podium) embed.addFields({ name: 'Podium', value: podium });
+  return { embeds: [embed], files: [banner] };
 }
 const ended = async (guildId) => Object.values(await require('../../../storage').getStore('tournaments').all()).filter((t) => t.guildId === guildId && t.endedAt).sort((a, b) => b.endedAt - a.endedAt);
 // Past tournaments: the list, or one tournament's final places.
@@ -180,4 +219,4 @@ async function cleanup(guild, id, exportChannel = null) {
   return { ok: true, teams: Object.keys(t.teams).length - failed.length, exported, failed };
 }
 
-module.exports = { sweep, END_ID, endView, end, ended, historyView, exportText, cleanup };
+module.exports = { sweep, END_ID, endView, end, championMessage, ended, historyView, exportText, cleanup };

@@ -409,7 +409,7 @@
    "Main": [
     {
      "Key": "DamagePerChain",
-     "Value": 43,
+     "Value": 37,
      "Scale": {
       "Value": 0.19,
       "Type": "spirit"
@@ -498,7 +498,7 @@
    },
    "BonusPerChain": {
     "Key": "BonusPerChain",
-    "Value": 43,
+    "Value": 37,
     "Scale": {
      "Value": 0.19,
      "Type": "spirit"
@@ -2419,7 +2419,7 @@
    "Main": [
     {
      "Key": "BonusAttackRangePercent",
-     "Value": 20,
+     "Value": 18,
      "Type": "distance"
     },
     {
@@ -3531,7 +3531,7 @@
   "Info2": {
    "Type": "Active",
    "DescKey": "#upgrade_reduce_debuff_duration_active_desc",
-   "Cooldown": 45,
+   "Cooldown": 52,
    "ChargeUp": null,
    "Main": [
     {
@@ -8415,7 +8415,7 @@
   "Info2": {
    "Type": "Passive",
    "DescKey": "#upgrade_cheat_death_unkillable_passive",
-   "Cooldown": 90,
+   "Cooldown": 105,
    "ChargeUp": null,
    "Main": [
     {
@@ -8834,7 +8834,7 @@
      "Key": "TotalHealthRegen",
      "Value": 325,
      "Scale": {
-      "Value": 1.1,
+      "Value": 1.25,
       "Type": "spirit"
      },
      "Type": "healing"
@@ -13577,7 +13577,7 @@
     },
     {
      "Key": "DebuffDuration",
-     "Value": 8,
+     "Value": 7,
      "Type": "tech_damage"
     },
     {
@@ -14636,7 +14636,7 @@
      "Key": "ProcBaseAttackDamagePercentAltFire",
      "Value": 38,
      "Scale": {
-      "Value": 1.24,
+      "Value": 1.12,
       "Type": "power_increase"
      },
      "Type": "bullet_damage",

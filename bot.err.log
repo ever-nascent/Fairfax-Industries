@@ -1,0 +1,134 @@
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[fatal] Uncaught exception: Error: ENOENT: no such file or directory, rename 'D:\Projects\Discord Bots\The Shopkeeper\data\auditMessages.json.tmp' -> 'D:\Projects\Discord Bots\The Shopkeeper\data\auditMessages.json'
+    at Object.renameSync (node:fs:1074:11)
+    at Timeout.save [as _onTimeout] (D:\Projects\Discord Bots\The Shopkeeper\src\utils\audit\auditMessages.js:47:6)
+    at listOnTimeout (node:internal/timers:635:17)
+    at process.processTimers (node:internal/timers:571:7) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'rename',
+  path: 'D:\\Projects\\Discord Bots\\The Shopkeeper\\data\\auditMessages.json.tmp',
+  dest: 'D:\\Projects\\Discord Bots\\The Shopkeeper\\data\\auditMessages.json'
+}
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[soul-bag] Grab button failed: DiscordAPIError[10062]: Unknown interaction
+    at handleErrors (D:\Projects\Discord Bots\The Shopkeeper\node_modules\@discordjs\rest\dist\index.js:791:13)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async BurstHandler.runRequest (D:\Projects\Discord Bots\The Shopkeeper\node_modules\@discordjs\rest\dist\index.js:898:23)
+    at async _REST.request (D:\Projects\Discord Bots\The Shopkeeper\node_modules\@discordjs\rest\dist\index.js:1342:22)
+    at async ButtonInteraction.update (D:\Projects\Discord Bots\The Shopkeeper\node_modules\discord.js\src\structures\interfaces\InteractionResponses.js:354:22)
+    at async withQuests (D:\Projects\Discord Bots\The Shopkeeper\src\utils\economy\quests.js:106:18)
+    at async handle (D:\Projects\Discord Bots\The Shopkeeper\src\events\interactionCreate.js:47:5)
+    at async Client.listener (D:\Projects\Discord Bots\The Shopkeeper\src\handlers\loadEvents.js:17:9) {
+  rawError: { message: 'Unknown interaction', code: 10062 },
+  code: 10062,
+  status: 404,
+  method: 'POST',
+  url: 'https://discord.com/api/v10/interactions/1572297515129381006/aW50ZXJhY3Rpb246MTU3MjI5NzUxNTEyOTM4MTAwNjpoeVhocmRtZFc1ODBpb2UyYWVhWWpnVHV6bXIxM2U1SzFDRHJzVHVsRnB1MHREektzcDFVclZsdXlGaE1uVVNwVHZYUlI0NUZRa2RZekJrS3R5TVdKblBaWFNMVjJTVEFYdUg1NmNZbVJGMWlEQXhXN2JYbTU0ZnpiRW5ZT1JWVg/callback?with_response=false',
+  requestBody: { files: [], json: { type: 7, data: [Object] } }
+}
+[interaction] Could not report the error: Unknown interaction
+[interaction] soulbag took over 2s to answer; acknowledged it so it does not expire
+[interaction] Could not acknowledge a slow interaction: Interaction has already been acknowledged.
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[command] Error running /urn: DiscordAPIError[10062]: Unknown interaction
+    at handleErrors (D:\Projects\Discord Bots\The Shopkeeper\node_modules\@discordjs\rest\dist\index.js:791:13)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async BurstHandler.runRequest (D:\Projects\Discord Bots\The Shopkeeper\node_modules\@discordjs\rest\dist\index.js:898:23)
+    at async _REST.request (D:\Projects\Discord Bots\The Shopkeeper\node_modules\@discordjs\rest\dist\index.js:1342:22)
+    at async ChatInputCommandInteraction.reply (D:\Projects\Discord Bots\The Shopkeeper\node_modules\discord.js\src\structures\interfaces\InteractionResponses.js:193:22)
+    at async withQuests (D:\Projects\Discord Bots\The Shopkeeper\src\utils\economy\quests.js:106:18)
+    at async handle (D:\Projects\Discord Bots\The Shopkeeper\src\events\interactionCreate.js:74:5)
+    at async Client.listener (D:\Projects\Discord Bots\The Shopkeeper\src\handlers\loadEvents.js:17:9) {
+  rawError: { message: 'Unknown interaction', code: 10062 },
+  code: 10062,
+  status: 404,
+  method: 'POST',
+  url: 'https://discord.com/api/v10/interactions/1572297763683836036/aW50ZXJhY3Rpb246MTU3MjI5Nzc2MzY4MzgzNjAzNjpXQVRpNk1nZ3E3SGxTeFQ3MExFRXo1TXo1Z2pQaTZpYUc0RkJ6TUZ6ZlFpWXhrWU04aEROQU5FNEVZWUZtWFBGOVh6cks5aUIzek5aMkVjVUxKa3UxNmhBQWozSGlQaHgzejVVcXNJR3hRUG1aRTA1b2pSR3ZzZkhJUGdrRk5Tcg/callback?with_response=false',
+  requestBody: { files: [ [Object], [Object] ], json: { type: 4, data: [Object] } }
+}
+[interaction] Could not report the error: Unknown interaction
+[interaction] urn took over 2s to answer; acknowledged it so it does not expire
+[interaction] Could not acknowledge a slow interaction: Interaction has already been acknowledged.
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[command] Error running /setup: DiscordAPIError[10062]: Unknown interaction
+    at handleErrors (D:\Projects\Discord Bots\The Shopkeeper\node_modules\@discordjs\rest\dist\index.js:791:13)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async BurstHandler.runRequest (D:\Projects\Discord Bots\The Shopkeeper\node_modules\@discordjs\rest\dist\index.js:898:23)
+    at async _REST.request (D:\Projects\Discord Bots\The Shopkeeper\node_modules\@discordjs\rest\dist\index.js:1342:22)
+    at async ChatInputCommandInteraction.reply (D:\Projects\Discord Bots\The Shopkeeper\node_modules\discord.js\src\structures\interfaces\InteractionResponses.js:193:22)
+    at async Object.execute (D:\Projects\Discord Bots\The Shopkeeper\src\commands\admin\setup.js:180:21)
+    at async withQuests (D:\Projects\Discord Bots\The Shopkeeper\src\utils\economy\quests.js:106:18)
+    at async handle (D:\Projects\Discord Bots\The Shopkeeper\src\events\interactionCreate.js:74:5)
+    at async Client.listener (D:\Projects\Discord Bots\The Shopkeeper\src\handlers\loadEvents.js:17:9) {
+  rawError: { message: 'Unknown interaction', code: 10062 },
+  code: 10062,
+  status: 404,
+  method: 'POST',
+  url: 'https://discord.com/api/v10/interactions/1572299834881216573/aW50ZXJhY3Rpb246MTU3MjI5OTgzNDg4MTIxNjU3MzpPa1RoRmNhYjY5ZEZOUkNHWDBQWDQ3ejNqcWtNUnJrR2dEc1FJdHhsbVJOMDlGV2gzUGFsV1IwMHo1UThyZlFaaWtMU0ZZVTlWamxnczl1cU5wTTNYS2VRWGYzSzFyN0ZGVzBBMmV1RzdaQUhSZ1ZpRlNpT2k1cnkwYXc3NnA3Yw/callback?with_response=true',
+  requestBody: { files: [], json: { type: 4, data: [Object] } }
+}
+[interaction] Could not report the error: Interaction has already been acknowledged.
+[interaction] setup took over 2s to answer; acknowledged it so it does not expire
+[interaction] Could not acknowledge a slow interaction: Interaction has already been acknowledged.
+[fatal] Uncaught exception: Error: ENOENT: no such file or directory, rename 'D:\Projects\Discord Bots\The Shopkeeper\data\auditMessages.json.tmp' -> 'D:\Projects\Discord Bots\The Shopkeeper\data\auditMessages.json'
+    at Object.renameSync (node:fs:1074:11)
+    at Timeout.save [as _onTimeout] (D:\Projects\Discord Bots\The Shopkeeper\src\utils\audit\auditMessages.js:47:6)
+    at listOnTimeout (node:internal/timers:635:17)
+    at process.processTimers (node:internal/timers:571:7) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'rename',
+  path: 'D:\\Projects\\Discord Bots\\The Shopkeeper\\data\\auditMessages.json.tmp',
+  dest: 'D:\\Projects\\Discord Bots\\The Shopkeeper\\data\\auditMessages.json'
+}
+[interaction] setup:1572299834881216573:begin took over 2s to answer; acknowledged it so it does not expire
+[interaction] Could not acknowledge a slow interaction: Interaction has already been acknowledged.
+[interaction] setup:1572299834881216573:pick took over 2s to answer; acknowledged it so it does not expire
+[interaction] Could not acknowledge a slow interaction: Interaction has already been acknowledged.
+[interaction] setup:1572299834881216573:pick took over 2s to answer; acknowledged it so it does not expire
+[interaction] Could not acknowledge a slow interaction: Interaction has already been acknowledged.
+[interaction] setup:1572299834881216573:pick took over 2s to answer; acknowledged it so it does not expire
+[interaction] Could not acknowledge a slow interaction: Interaction has already been acknowledged.
+[interaction] setup:1572299834881216573:modal took over 2s to answer; acknowledged it so it does not expire
+[interaction] Could not acknowledge a slow interaction: Interaction has already been acknowledged.
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[interaction] setup:1572299834881216573:pick took over 2s to answer; acknowledged it so it does not expire
+[interaction] Could not acknowledge a slow interaction: Interaction has already been acknowledged.
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[interaction] setup:1572299834881216573:button:make took over 2s to answer; acknowledged it so it does not expire
+[interaction] Could not acknowledge a slow interaction: Interaction has already been acknowledged.
+[interaction] setup:1572299834881216573:button:go took over 2s to answer; acknowledged it so it does not expire
+[interaction] Could not acknowledge a slow interaction: Interaction has already been acknowledged.
+[interaction] setup:1572299834881216573:pick took over 2s to answer; acknowledged it so it does not expire
+[interaction] Could not acknowledge a slow interaction: Interaction has already been acknowledged.
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[interaction] setup:1572299834881216573:pick took over 2s to answer; acknowledged it so it does not expire
+[interaction] Could not acknowledge a slow interaction: Interaction has already been acknowledged.
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[auditLog] Posting reaction-add failed: Missing Access
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[auditLog] Posting reaction-add failed: Missing Access
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[auditLog] Posting message-edit failed: Missing Access
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found
+[streams] TikTok in "DEADLOCK RUMBLE": TikTok: user_not_found

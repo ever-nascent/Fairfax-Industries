@@ -140,7 +140,9 @@ async function offerView(member, descent, { run = null, animate = false, replace
     ? `Your Legendary **${descent.returned.item}** shattered the Time Capsule. Its Cooldown was rerolled: **${Math.abs(Math.round((1 - descent.returned.mult) * 100))}% ${descent.returned.mult <= 1 ? 'shorter' : 'longer'}**.`
     : `The Time Capsule opened: your **${descent.returned.item}** is back after **${plural(descent.returned.rooms, 'room')}**, with a Cooldown **${Math.round((1 - descent.returned.mult) * 100)}% shorter**.`);
   if (offer.fed?.length) addEvent(`You fed the **Lil Helper** your offered **${offer.fed.join('**, **')}**.`);
-  if (descent.allyLeft?.room === offer.room) addEvent(`**${descent.allyLeft.hero}** is strong enough to go on alone. As thanks, take any one Item from their build.`);
+  // the leaving ally's gift is a rival-style offer, but nobody was defeated for it
+  const isAllyGift = descent.allyLeft?.room === offer.room;
+  if (isAllyGift) addEvent(`**${descent.allyLeft.hero}** is strong enough to go on alone. As thanks, take any one Item from their build.`);
   if (descent.delivered?.room === offer.room) addEvent(`You delivered the **Soul Urn**: **${descent.delivered.buffs.map((buffName) => buffText(buffName, 1)).join('**, **')}**, permanent for this run.`);
   if (descent.shattered?.room === offer.room) addEvent(`${descent.shattered.why === 'health' ? `You fell below **${Math.round(descentLogic.FRAGILE_BREAK * 100)}%** health and` : `A ${rejuvIcon()}Rejuv went off and`} your Fragile ${descent.shattered.names.length > 1 ? 'Items' : 'Item'} shattered.\n**${descent.shattered.names.join('**, **')}** ${descent.shattered.names.length > 1 ? 'are' : 'is'} gone.`);
   const upgrades = new Set(offer.kind === 'items'
@@ -157,7 +159,7 @@ async function offerView(member, descent, { run = null, animate = false, replace
     addEvent(`Your build is full at **${rules.maxItems}** Items. Choose an Item to give up for **${name}**. It is lost, and there are no souls in a run.`);
   } else if (offer.kind === 'buffs') addEvent(`Pick a Permanent Buff as a reward. ${skipText}`);
   else if (offer.kind === 'legendaries') addEvent(`Pick a legendary for the legendary slot${descent.legendary ? `, replacing ${descent.legendary},` : ''}, or ${skipText}`);
-  else if (offer.rival) addEvent(`${descent.hero} defeated ${the(offer.rival)}.\n\nRetrieve **1** Item from ${the(offer.rival)},${offer.recruit ? ` Recruit ${the(offer.rival)},\nor` : ' or'} Skip and Heal ${Math.round(rules.skipHeal * 100)}% HP and ${rules.skipBuffs} Perma-Buffs${descentLogic.slotsUsed(descent) >= rules.maxItems ? "\n\nYour build is full: an upgrade takes its part's place, anything else replaces an Item." : ''}`);
+  else if (offer.rival) addEvent(`${isAllyGift ? '' : `${descent.hero} defeated ${the(offer.rival)}.\n\n`}Retrieve **1** Item from ${the(offer.rival)},${offer.recruit ? ` Recruit ${the(offer.rival)},\nor` : ' or'} Skip and Heal ${Math.round(rules.skipHeal * 100)}% HP and ${rules.skipBuffs} Perma-Buffs${descentLogic.slotsUsed(descent) >= rules.maxItems ? "\n\nYour build is full: an upgrade takes its part's place, anything else replaces an Item." : ''}`);
   else if (descent.smash) addEvent(`**Smash and Grab:** Take All **${offer.choices.length}** Items, each Fragile. Or ${skipText}${descentLogic.smashNeed(descent) ? ` You must give up **${descentLogic.smashNeed(descent)}** of your Items to make room.` : ''}`);
   else addEvent(`Pick **1 of ${offer.choices.length}** items, or ${skipText}${descentLogic.slotsUsed(descent) >= rules.maxItems ? ' Your build is full: an upgrade takes its part\'s place, anything else replaces an Item.' : ''}`);
   offerEmbed.setDescription(lines.join('\n'));
@@ -269,7 +271,9 @@ async function offerView(member, descent, { run = null, animate = false, replace
           description: `${KIND_NAME[itemByName(itemName).Slot]}, Tier ${itemByName(itemName).Tier}: ${feedGain(itemName)}`.slice(0, 100),
         })))));
     }
-    components.push(row(...picks), row(...actions));
+    // Smash and Grab with a full build has no pick buttons (its dropdown takes all), and Discord rejects an empty row.
+    if (picks.length) components.push(row(...picks));
+    components.push(row(...actions));
   }
   // always the hero's own face: a visiting hero's (Violet's, McGinnis') stays on their own screens
   return { embeds: [offerEmbed], components, files: [soulsFile(), await runFace(descent), file] };

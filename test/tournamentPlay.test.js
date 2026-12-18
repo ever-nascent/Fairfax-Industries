@@ -7,6 +7,7 @@ const T = require('../src/utils/server/tournaments');
 const P = require('../src/utils/server/tournamentPlay');
 const V = require('../src/utils/server/verification');
 const B = require('../src/utils/server/bracket');
+const TD = require('../src/utils/server/teamDraft');
 const routes = require('../src/components/tournament');
 const tournamentCmd = require('../src/commands/general/tournament');
 const teamCmd = require('../src/commands/general/team');
@@ -355,7 +356,7 @@ test('matches: a time, the ping with Check In, the no-show flag, a reported resu
   const checkId = pings[0].components[0].toJSON().components[0].custom_id;
   const wrong = act(guild, 'd', { customId: checkId });
   await route('Tournament check-in').execute(wrong);
-  assert.strictEqual(said(wrong), T.TEAM_WHY_NOT.notCaptain);
+  assert.strictEqual(said(wrong), T.TEAM_WHY_NOT.notLeader);
   const inA = act(guild, 'a', { customId: checkId });
   await route('Tournament check-in').execute(inA);
   assert.ok(said(inA).includes('**Team a** is checked in') && !said(inA).includes('Both teams'));
@@ -380,7 +381,7 @@ test('matches: a time, the ping with Check In, the no-show flag, a reported resu
   assert.strictEqual(said(own), P.WHY_NOT.ownReport);
   const outsider = act(guild, 'a', { customId: confirmId });
   await route('Tournament result answer').execute(outsider);
-  assert.strictEqual(said(outsider), T.TEAM_WHY_NOT.notCaptain);
+  assert.strictEqual(said(outsider), T.TEAM_WHY_NOT.notLeader);
   const dispute = act(guild, 'c', { customId: disputeId });
   await route('Tournament result answer').execute(dispute);
   assert.ok(said(dispute).includes('is disputed'));
@@ -405,11 +406,80 @@ test('matches: a time, the ping with Check In, the no-show flag, a reported resu
   const confirm = act(guild, 'c', { customId: finalAsk.components[0].toJSON().components[0].custom_id });
   await route('Tournament result answer').execute(confirm);
   assert.ok(said(confirm).includes('is confirmed'));
-  assert.ok(texts(signup).includes('**Team a** won **Cup'));
+  assert.ok(!texts(signup).includes('**Team a** won **Cup'));
   assert.ok(bodyOf(review.sent.at(-1)).includes('End it with `/tournament end`'));
   assert.strictEqual(said(await rep('a', '2-0')), P.WHY_NOT.noOpenMatch);
   assert.ok(P.bracketView(await T.getTournament(id)).toJSON().fields.at(-1).value.includes('Team a'));
   void d;
+});
+
+// ---------- changing the format ----------
+
+test('/tournament format: before the bracket only the format changes; after, the bracket is made again and every team is told', async () => {
+  const guild = fakeGuild('g-format');
+  const id = await setup(guild, ['a', 'b', 'c', 'd'], { change: { format: 'double' } });
+  const signup = guild.channels.cache.get('signup');
+  const review = guild.channels.cache.get('review');
+  const savedFormat = async () => (await T.getTournament(id)).format;
+  const runFormat = async (format) => {
+    const command = act(guild, 'org', { sub: 'format', options: { tournament: id, format }, organizer: true });
+    await tournamentCmd.execute(command);
+    return command;
+  };
+  const press = async (userId, customId) => {
+    const click = act(guild, userId, { customId });
+    await route('Tournament format').execute(click);
+    return click;
+  };
+
+  // Before the bracket: nothing is asked. The sign-up embed, the sign-up channel and the organizers show it.
+  assert.strictEqual(said(await runFormat('double')), P.WHY_NOT.sameFormat);
+  const earlyChange = await runFormat('single');
+  const unstarted = await T.getTournament(id);
+  assert.deepStrictEqual([unstarted.format, unstarted.bracket], ['single', undefined]);
+  assert.ok(said(earlyChange).includes('Single Elimination') && said(earlyChange).includes('Double Elimination'));
+  assert.strictEqual(signup.edited.embeds[0].toJSON().fields[0].value, 'Single Elimination');
+  assert.ok(bodyOf(signup.sent.at(-1)).includes('Single Elimination'));
+  assert.ok(bodyOf(review.sent.at(-1)).includes('<@org>'));
+
+  // A bracket with one result, one match time and one match draft.
+  await P.closeNow(id);
+  await P.start(id); // R1-1: a vs d, R1-2: b vs c
+  await P.organizerResult(id, 'R1-1', await teamId(id, 'a'), null);
+  await P.schedule(id, 'R1-2', Date.now() + HOUR);
+  const draftTeams = { guildId: guild.id, tournamentId: id, challenger: { captainId: 'b' }, opponent: { captainId: 'c' } };
+  const matchDraft = await TD.createDraft({ ...draftTeams, matchId: 'R1-2', matchTitle: 'Match R1-2' });
+  const scrimDraft = await TD.createDraft(draftTeams);
+  const seedsBefore = (await T.getTournament(id)).bracket.seeds;
+
+  // After the bracket: a card asks first, and only the organizer who ran it can answer.
+  const card = (await runFormat('robin')).out.at(-1);
+  const cardValues = card.embeds[0].toJSON().fields.map((field) => field.value).filter((value) => value !== '\u200b');
+  assert.deepStrictEqual(cardValues, ['Single Elimination', 'Round Robin', '**1**', '**1**']);
+  const [changeId, cancelId] = card.components[0].toJSON().components.map((button) => button.custom_id);
+  await press('someone-else', changeId);
+  await press('org', cancelId);
+  assert.strictEqual(await savedFormat(), 'single', 'nothing changes until Change Format is pressed');
+
+  const sentBefore = signup.sent.length;
+  await press('org', changeId);
+  const rebuilt = await T.getTournament(id);
+  const rebuiltMatches = Object.values(rebuilt.bracket.matches);
+  assert.deepStrictEqual([rebuilt.format, rebuilt.bracket.format, rebuiltMatches.length], ['robin', 'robin', 6]);
+  assert.deepStrictEqual(rebuilt.bracket.seeds, seedsBefore, 'the same teams in the same seed order');
+  assert.ok(rebuiltMatches.every((match) => match.winner == null && match.time == null), 'nothing is played or timed');
+  const toldTexts = signup.sent.slice(sentBefore).map(bodyOf);
+  assert.strictEqual(toldTexts.filter((text) => text.includes('Round Robin')).length, 5, '4 teams and the sign-up channel');
+  assert.strictEqual(toldTexts.filter((text) => text.startsWith('**Up Next:')).length, 12, 'both teams of all 6 matches');
+  assert.ok(bodyOf(review.sent.at(-1)).includes('<@org>'));
+  assert.ok(!(await TD.getDraft(matchDraft.id)), 'the draft for an old match is gone');
+  assert.ok(await TD.getDraft(scrimDraft.id), 'a scrim draft stays');
+  assert.strictEqual(said(await press('org', changeId)), P.WHY_NOT.sameFormat, 'the old card does nothing twice');
+
+  // Every format can be reached from every other one.
+  const toDouble = await P.changeFormat(id, 'double');
+  assert.deepStrictEqual([toDouble.rebuilt, toDouble.oldFormat, toDouble.t.bracket.order.at(-1)], [true, 'robin', 'GF']);
+  assert.strictEqual(P.readyIds(toDouble.t.bracket).length, 2);
 });
 
 // ---------- step 6 ----------
@@ -432,7 +502,7 @@ test('scrims: a challenge is answered by that Captain, an open one by any other 
   const [acceptId, declineId] = signup.sent.at(-1).components[0].toJSON().components.map((x) => x.custom_id);
   const nosy = act(guild, 'c', { customId: acceptId });
   await route('Tournament scrim answer').execute(nosy);
-  assert.strictEqual(said(nosy), T.TEAM_WHY_NOT.notCaptain);
+  assert.strictEqual(said(nosy), T.TEAM_WHY_NOT.notLeader);
   const declined = act(guild, 'b', { customId: declineId });
   await route('Tournament scrim answer').execute(declined);
   assert.ok(said(declined).includes("**Team b** declined **Team a**'s scrim."));

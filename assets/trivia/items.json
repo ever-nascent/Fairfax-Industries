@@ -1763,7 +1763,7 @@
   "stats": [
    {
     "label": "Weapon Fall-off Range",
-    "value": 20,
+    "value": 18,
     "sign": "+"
    },
    {

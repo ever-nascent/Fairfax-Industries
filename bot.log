@@ -1,0 +1,53 @@
+[emojis] 438 app emojis ready
+[ready] Logged in as The Shopkeeper#8160
+[ready] In 2 server(s): "Lets (Dead)Lock In", "DEADLOCK RUMBLE"
+[ready] Bot is running. Keep this window open. Close it to stop the bot.
+[auditLog] "Lets (Dead)Lock In": logging to #audit-log
+[deploy] Registered 47 command(s) everywhere: /audit-log-config, /auto-mod, /export-chat, /giveaway, /hideout-config, /jackpot-config, /lfg-config, /managetags, /reaction-roles, /setup, /shop-config, /souls, /stream-config, /tempvoice, /ticket-config, /tournament-config, /welcome-config, /xp-config, /xp, /base, /descend, /farm-config, /hero, /jungle, /lane, /siege, /lockle, /mini-game, /trivia, /help, /invite, /item, /lfg, /scrim, /stats, /stream, /tag, /team, /ticket, /tournament, /voice, /shop, /jackpot, /leaderboard, /quests, /rank, /urn; 0 in Fairfax only: 
+[lfg] Ready: 24 roles, 1 region channels, lobbies in "LFG"
+
+> fairfax-industries-bot@0.1.0 start
+> node src/index.js
+
+[emojis] 438 app emojis ready
+[ready] Logged in as The Shopkeeper#8160
+[ready] In 2 server(s): "Lets (Dead)Lock In", "DEADLOCK RUMBLE"
+[ready] Bot is running. Keep this window open. Close it to stop the bot.
+[auditLog] "Lets (Dead)Lock In": logging to #audit-log
+[auditLog] "DEADLOCK RUMBLE": logging to #staff-logs
+[lfg] Ready: 24 roles, 1 region channels, lobbies in "LFG"
+
+> fairfax-industries-bot@0.1.0 start
+> node src/index.js
+
+[emojis] 438 app emojis ready
+[ready] Logged in as The Shopkeeper#8160
+[ready] In 2 server(s): "Lets (Dead)Lock In", "DEADLOCK RUMBLE"
+[ready] Bot is running. Keep this window open. Close it to stop the bot.
+[auditLog] "Lets (Dead)Lock In": logging to #audit-log
+[auditLog] "DEADLOCK RUMBLE": logging to #staff-logs
+[lfg] Ready: 24 roles, 1 region channels, lobbies in "LFG"
+
+> fairfax-industries-bot@0.1.0 start
+> node src/index.js
+
+[emojis] 438 app emojis ready
+[ready] Logged in as The Shopkeeper#8160
+[ready] In 2 server(s): "Lets (Dead)Lock In", "DEADLOCK RUMBLE"
+[ready] Bot is running. Keep this window open. Close it to stop the bot.
+[auditLog] "Lets (Dead)Lock In": logging to #audit-log
+[deploy] Registered 48 command(s) everywhere: /audit-log-config, /auto-mod, /command-channels, /export-chat, /giveaway, /hideout-config, /jackpot-config, /lfg-config, /managetags, /reaction-roles, /setup, /shop-config, /souls, /stream-config, /tempvoice, /ticket-config, /tournament-config, /welcome-config, /xp-config, /xp, /base, /descend, /farm-config, /hero, /jungle, /lane, /siege, /lockle, /mini-game, /trivia, /help, /invite, /item, /lfg, /scrim, /stats, /stream, /tag, /team, /ticket, /tournament, /voice, /shop, /jackpot, /leaderboard, /quests, /rank, /urn; 0 in Fairfax only: 
+[lfg] Ready: 24 roles, 1 region channels, lobbies in "LFG"
+[auditLog] "DEADLOCK RUMBLE": logging to #___hidden___
+
+> fairfax-industries-bot@0.1.0 start
+> node src/index.js
+
+[emojis] 438 app emojis ready
+[ready] Logged in as The Shopkeeper#8160
+[ready] In 3 server(s): "The Baxter Society", "Lets (Dead)Lock In", "DEADLOCK RUMBLE"
+[ready] Bot is running. Keep this window open. Close it to stop the bot.
+[farm] Corruption labels saved for 90 items
+[auditLog] "Lets (Dead)Lock In": logging to #audit-log
+[lfg] Ready: 24 roles, 1 region channels, lobbies in "LFG"
+[auditLog] "DEADLOCK RUMBLE": logging to #___hidden___

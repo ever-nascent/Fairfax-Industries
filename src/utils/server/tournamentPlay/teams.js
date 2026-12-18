@@ -8,11 +8,13 @@ const CLEANUP_ID = 'tournament_cleanup'; // tournament_cleanup:<tournament id>:<
 const BEST_OF = [1, 3, 5];
 const SCRIM_KEEP_MS = 3 * 3_600_000; // an accepted scrim is forgotten this long after its time
 const EXPORT_MAX_BYTES = 8 * 1024 * 1024; // a Discord upload is 10 MB
+const RED = 0xed4245; // the color of a card that asks before a one-way action
 const WHY_NOT = {
   ...T.TEAM_WHY_NOT,
   notPending: 'This player is not waiting for a review any more.',
   noBracket: 'The bracket is not made yet. An organizer makes it with `/tournament start`.',
   startedAlready: 'The bracket is already made.',
+  sameFormat: 'The tournament already has that format.',
   open: 'Sign-ups are still open. Close them first with `/tournament close`.',
   notClosed: 'Sign-ups are already open.',
   tooFew: 'A bracket needs **2** ready teams. A team is ready when every player on it is verified and it has enough Players. `/tournament teams` shows who is not.',
@@ -76,11 +78,12 @@ async function tellCaptain(guild, t, team, line) {
   return (await user?.send(T.asEmbed(`**${team.name}**, ${guild.name}: ${line}`)).catch(() => null)) ?? null;
 }
 // After a member was taken off a team (dropFromTeam's result `r`): their role goes, and the team is told
-// `line`, handed over or removed.
+// `line`, handed over or removed. The Captain Role follows a handover.
 async function afterDrop(guild, r, userId, line) {
   await T.takeRole(guild, r.teamWas ?? r.team, userId);
   if (r.disbanded) return T.afterDisband(guild, r.t, r.team, r.promoted);
   if (r.newCaptainId) await T.giveRole(guild, r.team, r.newCaptainId);
+  await T.syncCaptainRole(guild, [userId, r.newCaptainId].filter(Boolean));
   return tellCaptain(guild, r.t, r.team, r.newCaptainId ? `${line} <@${r.newCaptainId}> is the Captain now.` : line);
 }
 // ---------- which tournament and team a command is about ----------
@@ -110,7 +113,7 @@ function pick(list, value) {
 const findTeam = (t, value) => Object.values(t.teams).find((team) => team.id === value || team.name.toLowerCase() === (value ?? '').toLowerCase()) ?? null;
 
 module.exports = {
-  CHECKIN_ID, RESULT_ID, SCRIM_ID, CLEANUP_ID, BEST_OF, SCRIM_KEEP_MS, EXPORT_MAX_BYTES, WHY_NOT, teamName,
+  CHECKIN_ID, RESULT_ID, SCRIM_ID, CLEANUP_ID, BEST_OF, SCRIM_KEEP_MS, EXPORT_MAX_BYTES, RED, WHY_NOT, teamName,
   stamp, bestOfText, players, unverified, teamReady, matchChannelOf, tellMatch, tellOrganizers, tellPublic,
   tellCaptain, afterDrop, findMine, pick, findTeam,
 };

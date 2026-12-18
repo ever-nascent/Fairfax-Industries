@@ -1,5 +1,5 @@
-// /tournament: everything an organizer does to run a Deadlock tournament: create, close, start,
-// teams, channels, repair, seed, roster-add / roster-remove, schedule, result, end, cleanup.
+// /tournament: everything an organizer does to run a Deadlock tournament: create, close, format, start,
+// teams, channels, repair, seed, roster-add / roster-remove, captain, co-captain, schedule, result, end, cleanup.
 // Plus `bracket` and `history` for everyone.
 // A slash command. `data` is what Discord shows: its name, description and options.
 // `execute` runs when someone uses it; `autocomplete` lists tournaments, teams and matches.
@@ -97,7 +97,7 @@ const readTimeOption = (options, tournament) => tournaments.parseTime(
 );
 
 // The subcommands about one picked tournament, each with the function that runs it.
-// `seed`, `roster-add` and `roster-remove` are not here: `runTeamSubcommand` runs those.
+// `seed`, `roster-add`, `roster-remove`, `captain` and `co-captain` are not here: `runTeamSubcommand` runs those.
 const SUBCOMMAND_RUNNERS = {
   announce:       openAnnounceModal,
   history:        showHistory,
@@ -108,6 +108,7 @@ const SUBCOMMAND_RUNNERS = {
   channels:       changeChannels,
   close:          closeSignups,
   reopen:         reopenSignups,
+  format:         changeFormat,
   start:          showStartView,
   schedule:       scheduleMatch,
   result:         enterResult,
@@ -115,6 +116,26 @@ const SUBCOMMAND_RUNNERS = {
   cleanup:        confirmCleanup,
   'team-import':  importTeam,
   repair:         openRepairWizard,
+};
+
+// The subcommands about one member of one team, each with the function that runs it.
+const TEAM_MEMBER_RUNNERS = {
+  'roster-add':    addToRoster,
+  'roster-remove': removeFromRoster,
+  captain:         forceCaptain,
+  'co-captain':    changeTeamCoCaptain,
+};
+
+// Refusals of /tournament captain that name the member. Every other reason reads from WHY_NOT.
+const CAPTAIN_WHY_NOT = {
+  alreadyCaptain: (member, team) => `${member} is already the Captain of **${team.name}**.`,
+  notOnTeam:      (member, team) => `${member} is not on **${team.name}**.`,
+};
+// The same for /tournament co-captain.
+const CO_CAPTAIN_WHY_NOT = {
+  alreadyCoCaptain: (member, team) => `${member} is already the Co-Captain of **${team.name}**.`,
+  alreadyCaptain:   (member, team) => `${member} is the Captain of **${team.name}**.`,
+  notOnTeam:        CAPTAIN_WHY_NOT.notOnTeam,
 };
 
 module.exports = {
@@ -136,6 +157,15 @@ module.exports = {
         .setDescription('When sign-ups close again, like 2026-11-22 19:00, or a Discord timestamp')
         .setRequired(true))
       .addNumberOption(utcOffsetOption)
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('format')
+      .setDescription('Organizers: change the format. A bracket that is already made is made again.')
+      .addStringOption((option) => option
+        .setName('format')
+        .setDescription('The new format')
+        .setRequired(true)
+        .addChoices(...Object.entries(tournaments.FORMATS).map(([value, name]) => ({ name, value }))))
       .addStringOption(tournamentOption))
     .addSubcommand((subcommand) => subcommand
       .setName('start')
@@ -216,6 +246,20 @@ module.exports = {
       .setDescription('Organizers: take a member off a team, also after rosters lock.')
       .addStringOption(teamOption())
       .addUserOption(memberOption)
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('captain')
+      .setDescription('Organizers: make a member of a team its Captain.')
+      .addStringOption(teamOption())
+      .addUserOption((option) => memberOption(option).setDescription('The new Captain'))
+      .addStringOption(tournamentOption))
+    .addSubcommand((subcommand) => subcommand
+      .setName('co-captain')
+      .setDescription("Organizers: pick a team's Co-Captain. Leave member empty to remove the Co-Captain.")
+      .addStringOption(teamOption())
+      .addUserOption((option) => option
+        .setName('member')
+        .setDescription('Who to make Co-Captain'))
       .addStringOption(tournamentOption))
     .addSubcommand((subcommand) => subcommand
       .setName('schedule')
@@ -472,6 +516,25 @@ async function reopenSignups(interaction, tournament) {
   );
 }
 
+// /tournament format: changes the format. Once the bracket is made it asks first, because the bracket is
+// made again and every result and match time is cleared.
+// Change Format: components/tournament.js.
+async function changeFormat(interaction, tournament) {
+  const newFormat = interaction.options.getString('format');
+  if (newFormat === tournament.format) return replyWhyNot(interaction, { reason: 'sameFormat' });
+  if (tournament.bracket) {
+    return replyPrivately(
+      interaction,
+      tournamentPlay.formatView(tournament, interaction.user.id, newFormat),
+    );
+  }
+  const formatChange = await tournamentPlay.changeFormat(tournament.id, newFormat);
+  if (!formatChange.ok) return replyWhyNot(interaction, formatChange);
+  await deferPrivateReply(interaction);
+  await tournamentPlay.afterFormatChange(interaction.guild, formatChange, interaction.user.id);
+  return editReplyText(interaction, tournamentPlay.formatChangedReply(formatChange));
+}
+
 // /tournament start: the private check before the bracket is made.
 // Start Tournament: components/tournament.js.
 function showStartView(interaction, tournament) {
@@ -587,6 +650,7 @@ async function importTeam(interaction, tournament) {
   await guild.members
     .addRole({ user: captain.id, role: role.id, reason: 'Team Captain' })
     .catch(() => null);
+  await tournaments.syncCaptainRole(guild, [captain.id]);
   await tournaments.refreshSignup(guild, tournament.id);
   await tournaments.note(
     guild,
@@ -636,14 +700,81 @@ async function openRepairWizard(interaction, tournament) {
   ));
 }
 
-// /tournament seed, roster-add and roster-remove: each is about one team.
+// /tournament seed, roster-add, roster-remove, captain and co-captain: each is about one team.
+// roster-remove also runs for any name not listed. `member` is only left empty on co-captain.
 async function runTeamSubcommand(interaction, subcommand, tournament) {
   const team = tournamentPlay.findTeam(tournament, interaction.options.getString('team'));
   if (!team) return replyWhyNot(interaction, { reason: 'noTeam' });
   if (subcommand === 'seed') return seedTeam(interaction, tournament, team);
   const user = interaction.options.getUser('member');
-  if (subcommand === 'roster-add') return addToRoster(interaction, tournament, team, user);
-  return removeFromRoster(interaction, tournament, team, user);
+  const runForMember = TEAM_MEMBER_RUNNERS[subcommand] ?? removeFromRoster;
+  return runForMember(interaction, tournament, team, user);
+}
+
+// Tells the organizer why a Captain or Co-Captain change was refused. A reason in `namedRefusals` names the
+// member and the team. Every other reason reads from WHY_NOT.
+function refuseLeaderChange(interaction, outcome, namedRefusals, member, team) {
+  const namedRefusal = namedRefusals[outcome.reason];
+  if (namedRefusal) return privateReply(interaction, namedRefusal(member, team));
+  return replyWhyNot(interaction, outcome);
+}
+
+// /tournament co-captain: picks a team's Co-Captain, or removes the Co-Captain when `member` is left empty.
+function changeTeamCoCaptain(interaction, tournament, team, user) {
+  return user
+    ? pickTeamCoCaptain(interaction, tournament, team, user)
+    : removeTeamCoCaptain(interaction, tournament, team);
+}
+
+// Makes `user` the team's Co-Captain and tells the team. A Co-Captain the team already had loses the place.
+async function pickTeamCoCaptain(interaction, tournament, team, user) {
+  const picking = await tournaments.setCoCaptain(tournament.id, team.id, null, user.id);
+  if (!picking.ok) return refuseLeaderChange(interaction, picking, CO_CAPTAIN_WHY_NOT, user, team);
+  await tournamentPlay.tellCaptain(
+    interaction.guild,
+    tournament,
+    team,
+    `An organizer made ${user} the Co-Captain of **${team.name}**.`,
+  );
+  return privateReply(interaction, tournaments.coCaptainPickedText(team, user.id, picking.replacedId));
+}
+
+// Takes the place of a team's Co-Captain away and tells the team. The member stays on the team.
+async function removeTeamCoCaptain(interaction, tournament, team) {
+  const removal = await tournaments.clearCoCaptain(tournament.id, team.id, null);
+  if (removal.reason === 'noCoCaptain') {
+    return privateReply(interaction, `**${team.name}** has no Co-Captain.`);
+  }
+  if (!removal.ok) return replyWhyNot(interaction, removal);
+  const { removedId } = removal;
+  await tournamentPlay.tellCaptain(
+    interaction.guild,
+    tournament,
+    team,
+    `An organizer removed <@${removedId}> as Co-Captain of **${team.name}**.`,
+  );
+  return privateReply(interaction, tournaments.coCaptainRemovedText(team, removedId));
+}
+
+// /tournament captain: makes a member of a team its Captain, whoever the Captain was.
+// The old Captain stays on the team. The new one gets the team role, the Captain Role moves,
+// and the team is told.
+async function forceCaptain(interaction, tournament, team, user) {
+  const { guild } = interaction;
+  const handover = await tournaments.transferTeam(tournament.id, team.id, null, user.id);
+  if (!handover.ok) return refuseLeaderChange(interaction, handover, CAPTAIN_WHY_NOT, user, team);
+  await tournaments.giveRole(guild, team, user.id);
+  await tournaments.syncCaptainRole(guild, [handover.oldCaptainId, user.id]);
+  await tournamentPlay.tellCaptain(
+    guild,
+    tournament,
+    handover.team,
+    `An organizer made ${user} the Captain of **${team.name}**.`,
+  );
+  return privateReply(
+    interaction,
+    `${user} is the Captain of **${team.name}** now. <@${handover.oldCaptainId}> is still on the team.`,
+  );
 }
 
 // /tournament seed: gives a team its seed.
@@ -683,11 +814,11 @@ async function addToRoster(interaction, tournament, team, user) {
     guild,
     tournament,
     team,
-    `An organizer put ${user} on the team as a ${rosterSpot}. ${verifyText}`,
+    `An organizer put ${user} on the team as a ${rosterSpot}.\n${verifyText}`,
   );
   return privateReply(
     interaction,
-    `${user} is on **${team.name}** as a ${rosterSpot}. ${verifyText}`,
+    `${user} is on **${team.name}** as a ${rosterSpot}.\n${verifyText}`,
   );
 }
 

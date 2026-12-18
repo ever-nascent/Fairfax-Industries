@@ -33,5 +33,5 @@ test('Vindicta\'s Assassinate keeps its kills for the run too', () => {
 
 test('item stacks are listed with what they give', () => {
   const haze = buildHero('Haze', { items: ['Glass Cannon'], kept: { 'Glass Cannon': 5 } });
-  assert.deepStrictEqual(stackLines(haze), ['**Glass Cannon:** 5 / 8 kills: +35% Fire Rate']);
+  assert.deepStrictEqual(stackLines(haze), ['**Glass Cannon:** 5 / 8 Kills: +35% Fire Rate']);
 });

@@ -1,4 +1,8 @@
 // The rules of a team draft: the draft orders, the timers, the coin flip, lock ins and the exports.
+// A draft is one of three kinds. A Solo draft is one member practising. A scrim draft is two teams
+// outside the bracket, and its challenger sets the Deadlock lobby code before the request is sent.
+// A match draft is for a bracket match: once it is finished an organizer approves it and types the
+// lobby code, or denies it.
 // Drafts are saved in the teamDrafts store.
 // The messages and buttons: teamDraftViews.js. The pictures: draftCard.js.
 // The button handlers and the step timeout: components/teamDraft.js.
@@ -10,6 +14,7 @@ const drafts = () => getStore('teamDrafts'); // draft id -> the draft. It carrie
 const DRAFT_KEEP_MS = 14 * 24 * 3_600_000; // a draft is deleted this long after it was made
 // The two teams of a draft, as the keys they are saved under.
 const TEAM_KEYS = ['challenger', 'opponent'];
+const LOBBY_CODE_MAX_LENGTH = 32; // the most characters a typed lobby code may have
 
 // Why a draft action was refused, in words for the member.
 const WHY_NOT = {
@@ -21,6 +26,9 @@ const WHY_NOT = {
   alreadyReady: 'You already pressed **Ready**.',
   redrafted: 'This draft was already started again.',
   sameTeam: "You can't draft against your own team.",
+  noLobbyCode: 'Set the **Lobby Code** first.',
+  noMatch: 'Your team has no match with that code waiting to be played. `/tournament bracket` shows them.',
+  answered: 'An organizer already answered this draft.',
 };
 
 // The two sides of a Deadlock match, each with the colour of its embeds and its outlines on the board.
@@ -129,6 +137,13 @@ const minutesText = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds %
 //   stepStartedAt: when the current step began, in milliseconds.
 //   bankSeconds: what each side's bank has left, like { hk: 120, am: 92 }.
 //   posts: where its cards are, each { channelId, messageId, teamKeys }.
+//   matchId, matchTitle: the bracket match a match draft is for, like 'R1-2' and how it reads.
+//   lobbyCode: the Deadlock lobby code. The challenger types a scrim draft's, an organizer a match
+//     draft's.
+//   approval: an organizer's answer to a finished match draft, { isApproved, organizerId }.
+
+// A scrim draft: two teams drafting outside the bracket.
+const isScrimDraft = (draft) => !draft.isSolo && !draft.matchId;
 
 // The team playing `side`.
 const teamOn = (draft, side) => draft[draft.sides[side]];
@@ -154,14 +169,18 @@ const openHeroes = (draft) => HEROES.filter((hero) => !draft.heroes.includes(her
 const timeRunsOutAt = (draft) => draft.stepStartedAt
   + (stepSeconds(draft.settings) + draft.bankSeconds[currentStep(draft).side]) * 1000;
 
+// Whole seconds the step being drafted now has run for at `now`.
+const secondsIntoStep = (draft, now = Date.now()) => Math.floor((now - draft.stepStartedAt) / 1000);
+
 // Whether the member is the Captain of either team in the draft.
 const isCaptainIn = (draft, userId) => TEAM_KEYS.some((teamKey) => draft[teamKey].captainId === userId);
 
 // ---------- saving ----------
 
 // Saves a new draft in the setup stage and returns it. Drafts older than DRAFT_KEEP_MS are deleted
-// first. `teams` is { guildId, tournamentId, challenger, opponent }. `settings` default to
-// Statlocker's.
+// first. `teams` is { guildId, tournamentId, challenger, opponent }, with isSolo for a Solo draft,
+// matchId and matchTitle for a match draft, and lobbyCode for a scrim draft started again.
+// `settings` default to Statlocker's.
 async function createDraft(teams, settings = DEFAULT_SETTINGS, now = Date.now()) {
   const savedDrafts = await drafts().all();
   const isStale = (draftId) => now - savedDrafts[draftId].createdAt > DRAFT_KEEP_MS;
@@ -185,6 +204,13 @@ async function createDraft(teams, settings = DEFAULT_SETTINGS, now = Date.now())
 const getDraft = (draftId) => drafts().get(draftId);
 // Deletes the saved draft.
 const deleteDraft = (draftId) => drafts().delete(draftId);
+// Deletes every match draft of a tournament, for when its bracket is made again and the matches they were
+// for are gone. Scrim and Solo drafts stay.
+async function deleteMatchDrafts(tournamentId) {
+  const matchDrafts = Object.values(await drafts().all())
+    .filter((draft) => draft.tournamentId === tournamentId && draft.matchId);
+  for (const draft of matchDrafts) await deleteDraft(draft.id);
+}
 
 // Why a rule refused: { ok: false, reason }, with `reason` a key of WHY_NOT.
 const refuse = (reason) => ({ ok: false, reason });
@@ -230,9 +256,30 @@ function setTimes(draft, typedTimes) {
   return ACCEPTED;
 }
 
+// The typed lobby code with the spaces around it cut off, or null when nothing is left.
+const cleanLobbyCode = (typedCode) => typedCode.trim().slice(0, LOBBY_CODE_MAX_LENGTH) || null;
+
+// The challenging Captain types a scrim draft's lobby code in the setup menu.
+function setLobbyCode(draft, typedCode) {
+  if (draft.status !== 'setup' || !isScrimDraft(draft)) return refuse('gone');
+  const lobbyCode = cleanLobbyCode(typedCode);
+  if (!lobbyCode) return refuse('noLobbyCode');
+  draft.lobbyCode = lobbyCode;
+  return ACCEPTED;
+}
+
+// Why the Draft Request can't be sent yet, as a key of WHY_NOT, or null when it can.
+// A scrim draft needs its lobby code first.
+function sendProblem(draft) {
+  if (draft.status !== 'setup') return 'gone';
+  if (isScrimDraft(draft) && !draft.lobbyCode) return 'noLobbyCode';
+  return null;
+}
+
 // The Draft Request was posted: the setup menu closes.
 function markRequested(draft) {
-  if (draft.status !== 'setup') return refuse('gone');
+  const problem = sendProblem(draft);
+  if (problem) return refuse(problem);
   draft.status = 'requested';
   return ACCEPTED;
 }
@@ -335,6 +382,32 @@ function markRedrafted(draft, userId) {
   return ACCEPTED;
 }
 
+// Why an organizer can't answer the draft, as a key of WHY_NOT, or null when they can: it is a
+// finished match draft no organizer has answered yet.
+function approvalProblem(draft) {
+  if (!draft.matchId || draft.status !== 'finished') return 'gone';
+  return draft.approval ? 'answered' : null;
+}
+
+// An organizer approves a finished match draft and types the lobby code both teams join with.
+function approveDraft(draft, organizerId, typedCode) {
+  const problem = approvalProblem(draft);
+  if (problem) return refuse(problem);
+  const lobbyCode = cleanLobbyCode(typedCode);
+  if (!lobbyCode) return refuse('noLobbyCode');
+  draft.lobbyCode = lobbyCode;
+  draft.approval = { isApproved: true, organizerId };
+  return ACCEPTED;
+}
+
+// An organizer denies a finished match draft. The Captains can still press Draft Again.
+function denyDraft(draft, organizerId) {
+  const problem = approvalProblem(draft);
+  if (problem) return refuse(problem);
+  draft.approval = { isApproved: false, organizerId };
+  return ACCEPTED;
+}
+
 // Saves where the draft's cards were posted: [{ channelId, messageId, teamKeys }].
 function setPosts(draft, posts) {
   draft.posts = posts;
@@ -376,12 +449,12 @@ function exportCsv(draft) {
 }
 
 module.exports = {
-  SIDES, ORDERS, TIMERS, CLOCKS, DEFAULT_SETTINGS, TEAM_KEYS, WHY_NOT,
+  SIDES, ORDERS, TIMERS, CLOCKS, DEFAULT_SETTINGS, TEAM_KEYS, WHY_NOT, LOBBY_CODE_MAX_LENGTH,
   otherSide, phasesOf, stepsOf, clocksOf, stepSeconds, startingBankSeconds, minutesText,
   teamOn, drafterName, currentStepIndex, currentStep, draftedSteps, openHeroes, timeRunsOutAt,
-  isCaptainIn, turnProblem,
-  createDraft, getDraft, deleteDraft, changeDraft,
+  secondsIntoStep, isCaptainIn, turnProblem, isScrimDraft, sendProblem, approvalProblem,
+  createDraft, getDraft, deleteDraft, deleteMatchDrafts, changeDraft,
   setSetting, setTimes, markRequested, flipForSides, answerRequest, markReady, startSolo, startStepClock,
-  lockIn, lockInRandom, markRedrafted, setPosts,
+  lockIn, lockInRandom, markRedrafted, setPosts, setLobbyCode, approveDraft, denyDraft,
   exportJson, exportCsv,
 };

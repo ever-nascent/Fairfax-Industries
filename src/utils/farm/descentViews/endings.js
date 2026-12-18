@@ -5,7 +5,7 @@ const { buffText, BRIDGE } = require('../buffs');
 const { rankText, rankOf, BONUS } = require('../rebirth');
 const descentLogic = require('../descent');
 const { splitField } = require('../icons');
-const { soulsFile, picture, plural, row, heroText, voiceLine, clock, WIN, LOSS } = require('../views');
+const { embed, soulsFile, picture, plural, row, heroText, voiceLine, clock, WIN, LOSS } = require('../views');
 const { ASSETS } = require('../../art');
 const {
   DAGAIN_ID, DBUILD_ID, DREST_ID, TOKEN_ICON, bestText, button, dembed, patronNames, roomFile, runFace,
@@ -85,10 +85,13 @@ async function completeView(member, run) {
 }
 // ---- the Character Unlock Token for reaching TOKEN_ROOM (once per member) ----
 function tokenView(hero) {
-  const tokenEmbed = dembed(0xa98be8).setTitle('Character Unlock Token').setThumbnail('attachment://token.png')
-    .setDescription(`${hero} cleared ${descentLogic.TOKEN_ROOM} rooms of the descent and earned a **Character Unlock Token**.\nUse it on the Switch Hero screen of \`/farm base\` to unlock any hero.`)
+  const tokenEmbed = embed(0xa98be8).setTitle('Descend').setThumbnail('attachment://token.png')
+    .setDescription(
+      `${hero} cleared **${descentLogic.TOKEN_ROOM} Rooms** of the Descend\nand earned a **Character Unlock Token**.\n\n`
+      + 'Use it on the Switch Hero screen\nof `/farm base` to unlock any hero.',
+    )
     .setFooter({ text: 'The descent pays one token per member.' });
-  return { embeds: [tokenEmbed], files: [soulsFile(), new AttachmentBuilder(TOKEN_ICON, { name: 'token.png' })] };
+  return { embeds: [tokenEmbed], files: [new AttachmentBuilder(TOKEN_ICON, { name: 'token.png' })] };
 }
 // ---- /farm descend leaderboard ----
 // /farm descend stats (private): the member's records (kept all along) and the run counters (counted from Nov

@@ -1,7 +1,9 @@
 // The options and autocomplete lists /team and /team-draft share: the optional tournament option, the
-// running tournaments a member is in, and the other teams of their tournament.
+// running tournaments a member is in, the other teams of their tournament, and their team's matches
+// waiting to be played.
 const tournaments = require('./tournaments');
 const tournamentPlay = require('./tournamentPlay');
+const brackets = require('./bracket');
 
 const MOST_CHOICES = 25; // the most choices Discord shows in an autocomplete list
 
@@ -45,6 +47,30 @@ async function otherTeamsFor(interaction, typedText) {
 // A team as an autocomplete choice: its name shown, its id sent.
 const teamChoice = (team) => ({ name: team.name, value: team.id });
 
+// The team's bracket matches that both teams are known for and nobody has a result in yet:
+// [{ matchId, opponentId }]. Empty when the tournament has no bracket.
+function readyMatchesOf(tournament, team) {
+  if (!tournament?.bracket) return [];
+  const matchStates = brackets.resolve(tournament.bracket);
+  const opponentIdIn = (match) => (match.a === team.id ? match.b : match.a);
+  return tournament.bracket.order
+    .filter((matchId) => matchStates[matchId].state === 'ready')
+    .filter((matchId) => [matchStates[matchId].a, matchStates[matchId].b].includes(team.id))
+    .map((matchId) => ({ matchId, opponentId: opponentIdIn(matchStates[matchId]) }));
+}
+
+// Autocomplete for `match`: the matches the member's team has waiting to be played.
+async function matchChoices(interaction) {
+  const { t: tournament, team } = await tournamentPlay.findMine(interaction);
+  return readyMatchesOf(tournament, team)
+    .slice(0, MOST_CHOICES)
+    .map(({ matchId, opponentId }) => ({
+      name: `${matchId}: vs ${tournamentPlay.teamName(tournament, opponentId)}`.slice(0, 100),
+      value: matchId,
+    }));
+}
+
 module.exports = {
   MOST_CHOICES, tournamentOption, pickRunningTournament, tournamentChoices, otherTeamsFor, teamChoice,
+  readyMatchesOf, matchChoices,
 };

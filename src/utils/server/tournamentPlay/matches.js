@@ -5,7 +5,7 @@ const T = require('../tournaments');
 const B = require('../bracket');
 const { renderBracket } = require('../bracketCard');
 const {
-  CHECKIN_ID, RESULT_ID, WHY_NOT, bestOfText, stamp, teamName, tellMatch, tellOrganizers, tellPublic,
+  CHECKIN_ID, RESULT_ID, WHY_NOT, bestOfText, stamp, teamName, tellMatch, tellOrganizers,
 } = require('./teams');
 
 // ---------- matches: what they read as ----------
@@ -78,6 +78,19 @@ async function announceReady(guild, t, ids) {
   }
 }
 const readyIds = (bracket) => { const now = B.resolve(bracket); return bracket.order.filter((id) => now[id].state === 'ready'); };
+// Tells every team of a newly made bracket where it starts: the teams of each match that can be played now are
+// told the match, and every other team is told it has a bye in the first round.
+async function announceFirstMatches(guild, tournament) {
+  const readyMatchIds = readyIds(tournament.bracket);
+  const matches = B.resolve(tournament.bracket);
+  const playingTeamIds = new Set(readyMatchIds.flatMap((matchId) => [matches[matchId].a, matches[matchId].b]));
+  await announceReady(guild, tournament, readyMatchIds);
+  const byeTeamIds = tournament.bracket.seeds.filter((teamId) => !playingTeamIds.has(teamId));
+  for (const teamId of byeTeamIds) {
+    const team = tournament.teams[teamId];
+    await tellMatch(guild, tournament, team, `The bracket for **${tournament.name}** is made. **${team.name}** has a bye in the first round.`);
+  }
+}
 // ---------- step 5: times, Check-In, results ----------
 
 // Sets a match's time (and its length). Returns { ok, t, state }.
@@ -94,12 +107,14 @@ const schedule = (id, matchId, time, bestOf = null, now = Date.now()) => T.chang
   return { ok: true, t, state };
 });
 const checkInRow = (t, matchId, teamId) => new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`${CHECKIN_ID}:${t.id}:${matchId}:${teamId}`).setLabel('Check In').setStyle(ButtonStyle.Success));
-// The Captain presses Check In. Returns { ok, both } (both: the other team is in too).
-const checkIn = (id, matchId, teamId, byId) => T.change(id, (t) => {
+// The Captain or the Co-Captain presses Check In. An organizer can press it for a team whose leaders are away.
+// Returns { ok, both } (both: the other team is in too).
+const checkIn = (id, matchId, teamId, byId, isOrganizer = false) => T.change(id, (t) => {
   const m = t.bracket?.matches[matchId];
   const now = m && B.resolve(t.bracket)[matchId];
   if (!m || now.state !== 'ready' || (now.a !== teamId && now.b !== teamId)) return T.no('played');
-  if (t.teams[teamId]?.captainId !== byId) return T.no('notCaptain');
+  const isLeader = Boolean(t.teams[teamId]) && T.isTeamLeader(t.teams[teamId], byId);
+  if (!isLeader && !isOrganizer) return T.no('notLeader');
   m.checkedIn = { ...m.checkedIn, [teamId]: true };
   return { ok: true, t, both: Boolean(m.checkedIn[now.a] && m.checkedIn[now.b]) };
 });
@@ -110,12 +125,13 @@ function parseScore(text, bestOf) {
   const [w, l] = [Number(m[1]), Number(m[2])];
   return w === Math.ceil(bestOf / 2) && l < w ? [w, l] : null;
 }
-// The winning Captain reports. `matchId` is only needed when the team has several matches waiting (Round Robin).
+// The winning team's Captain or Co-Captain reports. `matchId` is only needed when the team has several matches
+// waiting (Round Robin).
 const report = (id, byId, text, matchId = null) => T.change(id, (t) => {
   if (!t.bracket) return T.no('noBracket');
   const team = T.teamOf(t, byId);
   if (!team) return T.no('notOnTeam');
-  if (team.captainId !== byId) return T.no('notCaptain');
+  if (!T.isTeamLeader(team, byId)) return T.no('notLeader');
   const now = B.resolve(t.bracket);
   const mine = t.bracket.order.filter((x) => now[x].state === 'ready' && (now[x].a === team.id || now[x].b === team.id));
   const pick = matchId ? mine.find((x) => x.toLowerCase() === matchId.toLowerCase()) : mine.length === 1 ? mine[0] : null;
@@ -132,14 +148,15 @@ const resultRow = (t, matchId) => new ActionRowBuilder().addComponents(
   new ButtonBuilder().setCustomId(`${RESULT_ID}:${t.id}:${matchId}:c`).setLabel('Confirm').setStyle(ButtonStyle.Success),
   new ButtonBuilder().setCustomId(`${RESULT_ID}:${t.id}:${matchId}:x`).setLabel('Dispute').setStyle(ButtonStyle.Danger),
 );
-// The other Captain answers a report. Confirm records it; Dispute hands it to the organizers. Returns { ok,
-// t, before, confirmed,... }.
+// The other team's Captain or Co-Captain answers a report. Confirm records it; Dispute hands it to the
+// organizers. Returns { ok, t, before, confirmed,... }.
 const answerReport = (id, matchId, byId, confirm) => T.change(id, (t) => {
   const m = t.bracket?.matches[matchId];
   if (!m?.report || m.report.disputed) return T.no('noReport');
   const team = T.teamOf(t, byId);
   const now = B.resolve(t.bracket)[matchId];
-  if (!team || team.captainId !== byId || (now.a !== team.id && now.b !== team.id)) return T.no('notCaptain');
+  const isInMatch = team && (now.a === team.id || now.b === team.id);
+  if (!isInMatch || !T.isTeamLeader(team, byId)) return T.no('notLeader');
   if (team.id === m.report.by) return T.no('ownReport');
   const { by, score } = m.report;
   if (!confirm) { m.report.disputed = true; return { ok: true, t, confirmed: false, winner: by, loser: team.id, score }; }
@@ -172,12 +189,12 @@ async function afterResult(guild, t, matchId, { winner, loser, score, before, cl
   await announceReady(guild, t, readyIds(t.bracket).filter((id) => !before.includes(id) || moved.includes(id)));
   if (B.complete(t.bracket)) {
     const champion = teamName(t, B.standings(t.bracket)[0].teams[0]);
-    await tellPublic(guild, t, `**${champion}** won **${t.name}**.`);
     await tellOrganizers(guild, t, `**${t.name}** is played out. **${champion}** won. End it with \`/tournament end\`.`);
   }
 }
 
 module.exports = {
-  matchTitle, matchLine, bracketView, bracketMessage, announceReady, readyIds, schedule, checkInRow, checkIn,
+  matchTitle, matchLine, bracketView, bracketMessage, announceReady, readyIds, announceFirstMatches, schedule,
+  checkInRow, checkIn,
   parseScore, report, resultRow, answerReport, organizerResult, afterResult,
 };

@@ -156,9 +156,10 @@ class NoxNostra extends Ability {
   }
 
   keep() { return this.bonus; }
-  stackText() { return this.bonus ? `+${+this.bonus.toFixed(1)} bats, ${this.data.BonusBatsMax} at most` : null; }
+  stackText() { return this.bonus ? `${+this.bonus.toFixed(1)} Bats` : null; }
 
-  grow() { this.bonus = Math.min(this.data.BonusBatsMax, this.bonus + this.data.BonusBatsPerProc); }
+  // The game has no cap on bonus bats: players have passed 100, so the data's BonusBatsMax is ignored.
+  grow() { this.bonus += this.data.BonusBatsPerProc; }
 
   want(fight) {
     return fight.foes.length > 0;

@@ -4,7 +4,8 @@
 // them, so a step's chip sits in the lane of the team that takes it.
 // Board: the step strip, then a row per side with its six Picks and its Bans. The slot being drafted
 // now is lit.
-// Timer: one frame a second, so it counts down in Discord with no message edits.
+// Timer: one frame a second, so it counts down in Discord with no message edits. A board redrawn
+// part way through a step gets a timer that starts at the time left.
 const { createCanvas } = require('@napi-rs/canvas');
 const { jpeg } = require('../art'); // also registers the Radiance and Retail fonts
 const { encodeGif } = require('../gif');
@@ -22,6 +23,7 @@ const LANE_LABEL_WIDTH = 160;
 const COLUMN_WIDTH = 70;
 const CHIP_WIDTH = 62;
 const CHIP_HEIGHT = 40;
+const CHIP_RADIUS = 4;
 const NUMBER_ROW_HEIGHT = 34;
 const ROW_HEIGHT = CHIP_HEIGHT * 2 + NUMBER_ROW_HEIGHT;
 const ROW_GAP = 30;
@@ -60,13 +62,19 @@ function orderRows(settings) {
   return [numberedSteps.slice(0, firstRowLength), numberedSteps.slice(firstRowLength)];
 }
 
+// A chip's rounded rectangle in the box { x, y, width, height }, as the current path.
+function traceChip(context, { x, y, width, height }) {
+  context.beginPath();
+  context.roundRect(x, y, width, height, CHIP_RADIUS);
+}
+
 // One step's chip in the box { x, y, width, height }, with its label half as tall as the box.
 // A Ban is dark with the side's outline, a Pick is filled.
-function drawChip(context, step, { x, y, width, height }) {
+function drawChip(context, step, chipBox) {
+  const { x, y, width, height } = chipBox;
   const sideColors = SIDE_COLORS[step.side];
   const isBan = step.action === 'ban';
-  context.beginPath();
-  context.roundRect(x, y, width, height, 4);
+  traceChip(context, chipBox);
   context.fillStyle = isBan ? COLORS.banFill : sideColors.fill;
   context.fill();
   context.lineWidth = 2;
@@ -263,8 +271,8 @@ async function loadHeroImages(heroSlugs) {
 }
 
 // The line of step chips along the top of a running draft, like Statlocker's: the step being drafted
-// now with a white outline, then the next few. Only STRIP_STEPS are shown so each chip is wide enough
-// to read in Discord.
+// now with its own outline turned white, then the next few. Only STRIP_STEPS are shown so each chip
+// is wide enough to read in Discord.
 function drawStepStrip(context, draft) {
   const currentIndex = currentStepIndex(draft);
   const chipPitch = (BOARD_WIDTH - BOARD_PADDING * 2 + STRIP_CHIP_GAP) / STRIP_STEPS;
@@ -278,9 +286,10 @@ function drawStepStrip(context, draft) {
     };
     drawChip(context, step, chipBox);
     if (chipIndex > 0) return;
+    traceChip(context, chipBox);
     context.lineWidth = 3;
     context.strokeStyle = COLORS.banText;
-    context.strokeRect(chipBox.x - 4, chipBox.y - 4, chipBox.width + 8, chipBox.height + 8);
+    context.stroke();
   });
 }
 
@@ -363,11 +372,14 @@ function drawTimerFrame(context, settings, side, { stepLeft, bankLeft }) {
 
 // The countdown for the step being drafted now, as GIF bytes. It plays once at one frame a second and
 // stops on 0: the step's own time first, then what the drafting team's bank has left.
-function renderTimerGif(draft) {
+// `secondsElapsed` is how long the step has already run: the countdown starts that far in. Past the
+// end it is the one frame at 0.
+function renderTimerGif(draft, secondsElapsed = 0) {
   const { side } = currentStep(draft);
   const canvas = createCanvas(TIMER_SIZE, TIMER_SIZE);
   const context = canvas.getContext('2d');
-  const countdown = timerSeconds(stepSeconds(draft.settings), draft.bankSeconds[side]);
+  const wholeCountdown = timerSeconds(stepSeconds(draft.settings), draft.bankSeconds[side]);
+  const countdown = wholeCountdown.slice(Math.min(secondsElapsed, wholeCountdown.length - 1));
   const frames = countdown.map((secondsLeft) => ({
     delay: TIMER_FRAME_MS,
     rgba: () => {

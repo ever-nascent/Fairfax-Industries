@@ -1,6 +1,7 @@
 // Tournament buttons and pop-ups: Sign Up and its team name pop-up, an invite's Accept / Decline, Disband Team,
 // Verify and its Steam link pop-up, the staff review with Approve / Deny / Needs Investigation, a team rename's
 // Approve / Deny and its reason pop-up, Check In, Confirm / Dispute on a result, a scrim's Accept / Decline,
+// Change Format,
 // cleanup's Delete Everything, the repair wizard's buttons, and the Verified Role change's buttons.
 // Button routes: each route has `matches`, which says by the customId prefix whether a click is its own, and `execute`.
 // components/index.js lists every route file.
@@ -10,14 +11,13 @@
 const { MessageFlags } = require('discord.js');
 const tournaments = require('../utils/server/tournaments');
 const tournamentPlay = require('../utils/server/tournamentPlay');
-const brackets = require('../utils/server/bracket');
 const verification = require('../utils/server/verification');
 const tournamentRepair = require('../utils/server/tournamentRepair');
 const verifiedRoleSwitch = require('../utils/server/verifiedRoleSwitch');
 const { findPhrase, getPhrases } = require('../utils/server/censor');
 const { privateReply, replyEmbed } = require('../utils/embeds');
 
-const ORGANIZERS_ONLY = 'Only tournament organizers can answer this.';
+const { ORGANIZERS_ONLY } = tournaments;
 const REVIEWERS_ONLY = 'Only tournament organizers can review players.';
 const RUNNER_ONLY = 'Only the organizer who ran the command can press this.';
 const STEAM_UNREACHABLE = 'I could not reach Steam. Try again in a minute.';
@@ -153,19 +153,11 @@ async function retryLookup(interaction, tournamentId, teamId, userId) {
 // Tells everyone the bracket is made: the teams in a first match, each team with a first-round bye, each team
 // left out, and the public channel.
 async function announceBracket(guild, tournament, leftOutTeams) {
-  const readyMatchIds = tournamentPlay.readyIds(tournament.bracket);
-  const matches = brackets.resolve(tournament.bracket);
-  const playingTeamIds = new Set(readyMatchIds.flatMap((matchId) => [matches[matchId].a, matches[matchId].b]));
-  await tournamentPlay.announceReady(guild, tournament, readyMatchIds);
-  const byeTeamIds = tournament.bracket.seeds.filter((teamId) => !playingTeamIds.has(teamId));
-  for (const teamId of byeTeamIds) {
-    const team = tournament.teams[teamId];
-    await tournamentPlay.tellMatch(guild, tournament, team, `The bracket for **${tournament.name}** is made. **${team.name}** has a bye in the first round.`);
-  }
+  await tournamentPlay.announceFirstMatches(guild, tournament);
   for (const team of leftOutTeams) {
     await tournamentPlay.tellMatch(guild, tournament, team, `The bracket for **${tournament.name}** is made and **${team.name}** is not in it. The team was not ready, or the tournament was full.`);
   }
-  await tournamentPlay.tellPublic(guild, tournament, `The bracket for **${tournament.name}** is made with **${tournament.bracket.seeds.length}** teams. \`/tournament bracket\` shows it.`);
+  await tournamentPlay.tellPublic(guild, tournament, `The bracket for **${tournament.name}** is made with **${tournament.bracket.seeds.length}** teams.`);
 }
 
 module.exports = [
@@ -428,10 +420,16 @@ module.exports = [
     name: 'tournament',
     label: 'Tournament check-in',
     matches: isButtonOrPopupFor(tournamentPlay.CHECKIN_ID),
-    // Check In before a match. Only that team's Captain.
+    // Check In before a match. Only that team's Captain or Co-Captain, or an organizer when both are away.
     async execute(interaction) {
       const [, tournamentId, matchId, teamId] = interaction.customId.split(':');
-      const checkInOutcome = await tournamentPlay.checkIn(tournamentId, matchId, teamId, interaction.user.id);
+      const checkInOutcome = await tournamentPlay.checkIn(
+        tournamentId,
+        matchId,
+        teamId,
+        interaction.user.id,
+        await tournaments.isOrganizer(interaction),
+      );
       if (!checkInOutcome.ok && checkInOutcome.reason === 'played') {
         return privateReply(interaction, 'This match is not waiting for a Check-In any more.');
       }
@@ -445,7 +443,7 @@ module.exports = [
     name: 'tournament',
     label: 'Tournament result answer',
     matches: isButtonOrPopupFor(tournamentPlay.RESULT_ID),
-    // Confirm / Dispute on a reported result. Only the other team's Captain.
+    // Confirm / Dispute on a reported result. Only the other team's Captain or Co-Captain.
     async execute(interaction) {
       const [, tournamentId, matchId, answer] = interaction.customId.split(':');
       const isConfirmed = answer === 'c';
@@ -472,7 +470,8 @@ module.exports = [
     name: 'tournament',
     label: 'Tournament scrim answer',
     matches: isButtonOrPopupFor(tournamentPlay.SCRIM_ID),
-    // Accept / Decline on a scrim. A Captain of the challenged team, or of any other team for an open one.
+    // Accept / Decline on a scrim. A Captain or Co-Captain of the challenged team, or of any other team for an
+    // open one.
     async execute(interaction) {
       const [, tournamentId, scrimId, answer] = interaction.customId.split(':');
       const scrimOutcome = await tournamentPlay.scrimAnswer(tournamentId, scrimId, interaction.user.id, answer === 'a');
@@ -627,6 +626,23 @@ module.exports = [
   },
   {
     name: 'tournament',
+    label: 'Tournament format',
+    matches: isButtonOrPopupFor(tournamentPlay.FORMAT_ID),
+    // Change Format / Cancel under /tournament format: makes the bracket again in the new format and tells
+    // every team. Only the organizer who ran it.
+    async execute(interaction) {
+      const [, tournamentId, userId, newFormat, answer] = interaction.customId.split(':');
+      if (interaction.user.id !== userId) return privateReply(interaction, RUNNER_ONLY);
+      if (answer === 'c') return showCancelled(interaction);
+      await interaction.deferUpdate();
+      const formatChange = await tournamentPlay.changeFormat(tournamentId, newFormat);
+      if (!formatChange.ok) return editReplyToNotice(interaction, playRefusal(formatChange));
+      await tournamentPlay.afterFormatChange(interaction.guild, formatChange, userId);
+      return editReplyToNotice(interaction, tournamentPlay.formatChangedReply(formatChange));
+    },
+  },
+  {
+    name: 'tournament',
     label: 'Tournament end',
     matches: isButtonOrPopupFor(tournamentPlay.END_ID),
     // End Tournament / Cancel under /tournament end. Only the organizer who ran it.
@@ -644,7 +660,10 @@ module.exports = [
         ? ` <@&${championRoleId}> was given to **${endOutcome.given}** of its players.`
         : '';
       if (champion) {
-        await tournamentPlay.tellPublic(interaction.guild, tournament, `**${tournament.name}** is over. **${champion.name}** won.`);
+        const announcement = await tournamentPlay.championMessage(
+          interaction.guild, tournament, champion, championRoleId,
+        );
+        await tournamentPlay.tellPublic(interaction.guild, tournament, announcement);
       }
       return editReplyToNotice(interaction, `**${tournament.name}** is over. ${wonLine}${roleLine}\n\n\`/tournament history\` shows the final places. \`/tournament cleanup\` deletes the team channels and roles.`);
     },
